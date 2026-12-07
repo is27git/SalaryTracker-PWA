@@ -3,106 +3,205 @@
   window.__salaryNightV46 = true;
 
   const FULL_NIGHT_PAID = 7.5;
+  const DAY_MINUTES = 1440;
   const REGULAR_BREAK_TEXT = 'штатная ночь 19:00–07:00; доплата 22:00–06:00 минус обед 23:00–23:30';
 
   function clockMin(v) {
     const s = typeof normalizeClockValue === 'function' ? normalizeClockValue(v) : String(v || '');
-    if (!/^\d{2}:\d{2}$/.test(s)) return null;
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s)) return null;
     const [h,m] = s.split(':').map(Number);
     return h * 60 + m;
   }
-  function overlap(a,b,x,y) { return Math.max(0, Math.min(b,y) - Math.max(a,x)); }
-  function interval(start,end) {
-    let a=clockMin(start),b=clockMin(end);
-    if(a===null||b===null||a===b)return null;
-    if(b<a)b+=1440;
-    return [a,b];
-  }
-  function paidNightOverlap(start,end) {
-    const iv=interval(start,end); if(!iv)return 0;
-    const [a,b]=iv,segments=[[0,360],[1320,1380],[1410,1800]];
-    let mins=0; for(const [x,y] of segments)mins+=overlap(a,b,x,y);
-    return round2(mins/60);
-  }
-  function weekendNightOverlap(start,end) {
-    const iv=interval(start,end); if(!iv)return 0;
-    const [a,b]=iv,segments=[[0,360],[1320,1440],[1440,1800]];
-    let mins=0; for(const [x,y] of segments)mins+=overlap(a,b,x,y);
-    return round2(Math.min(480,mins)/60);
-  }
-  function nightReduction(entries){return round2((entries||[]).reduce((s,e)=>e&&e.type==='compUse'?s+paidNightOverlap(e.start,e.end):s,0));}
-  function weekendNightHours(entries){return round2((entries||[]).reduce((s,e)=>e&&e.type==='weekend'?s+weekendNightOverlap(e.start,e.end):s,0));}
 
-  Object.entries(app.months||{}).forEach(([key,m])=>{
-    if(!m||!m.params)return;
-    m.params.nightHoursPerShift=FULL_NIGHT_PAID;
-    if(m.params.nightAutoV45===undefined)m.params.nightAutoV45=key>=browserMonth();
+  function clockInterval(start, end) {
+    const from = clockMin(start), to = clockMin(end);
+    if (from === null || to === null || from === to) return null;
+    return [from, to < from ? to + DAY_MINUTES : to];
+  }
+
+  function dateOffset(date) {
+    return Date.parse(date + 'T00:00:00Z') / 60000;
+  }
+
+  function datedIntervals(entries, accepts, shiftDated = false) {
+    const ranges = [];
+    for (const entry of entries) {
+      if (!accepts(entry)) continue;
+      const time = clockInterval(entry.start, entry.end);
+      const day = dateOffset(entry.date);
+      if (!time || !Number.isFinite(day)) continue;
+      // Morning leave is recorded against the date the regular shift started.
+      const offset = shiftDated && time[0] < 420 ? day + DAY_MINUTES : day;
+      ranges.push(time.map(minute => offset + minute));
+    }
+    return ranges;
+  }
+
+  function mergeIntervals(ranges) {
+    const merged = [];
+    for (const [start, end] of [...ranges].sort(([a], [b]) => a - b)) {
+      const last = merged.at(-1);
+      if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    return merged;
+  }
+
+  function nightIntervals([start, end], regularBreak = false) {
+    const result = [];
+    const windows = regularBreak ? [[1320, 1380], [1410, 1800]] : [[1320, 1800]];
+    const first = Math.floor(start / DAY_MINUTES) * DAY_MINUTES - DAY_MINUTES;
+    for (let day = first; day + 1320 < end; day += DAY_MINUTES) {
+      for (const [lo, hi] of windows) {
+        const from = Math.max(start, day + lo), to = Math.min(end, day + hi);
+        if (from < to) result.push([from, to]);
+      }
+    }
+    return result;
+  }
+
+  function duration(ranges) {
+    return ranges.reduce((minutes, [start, end]) => minutes + end - start, 0) / 60;
+  }
+
+  function subtractIntervals(ranges, sortedCuts) {
+    const result = [];
+    for (const [from, end] of ranges) {
+      let start = from;
+      for (const [x, y] of sortedCuts) {
+        if (y <= start) continue;
+        if (x >= end) break;
+        if (start < x) result.push([start, x]);
+        start = y;
+        if (start >= end) break;
+      }
+      if (start < end) result.push([start, end]);
+    }
+    return result;
+  }
+
+  function isPaidExtra(entry) {
+    return entry.type === 'weekend' || entry.type === 'overtime';
+  }
+
+  function nightCoverage(entries, calendar) {
+    const extra = mergeIntervals(datedIntervals(entries, isPaidExtra).flatMap(range => nightIntervals(range)));
+    const leave = mergeIntervals(datedIntervals(entries, entry => entry.type === 'compUse', !!calendar));
+    const regular = mergeIntervals((calendar?.nightDates ?? []).flatMap(date => {
+      const day = dateOffset(date);
+      return nightIntervals([day + 1140, day + 1860], true);
+    }));
+    return {extra, leave, regular, worked: subtractIntervals(regular, leave)};
+  }
+
+  function priorNightCoverage(month) {
+    if (month !== app.months[currentMonth]) return [];
+    const previous = app.months[prevMonthKey(currentMonth)];
+    if (!previous) return [];
+    const boundary = dateOffset(currentMonth + '-01');
+    const {extra, worked} = nightCoverage(previous.entries || [], calendarFor(previous));
+    return mergeIntervals([...extra, ...worked].filter(([, end]) => end > boundary));
+  }
+
+  function nightTotals(params, entries, calendar, month) {
+    const shifts = calendar?.nights ?? Math.max(0, num(params.nightShifts));
+    const base = shifts * FULL_NIGHT_PAID;
+    const {extra, leave, worked} = nightCoverage(entries, calendar);
+    const reduction = calendar
+      ? Math.max(0, base - duration(worked))
+      : Math.min(base, duration(leave.flatMap(range => nightIntervals(range, true))));
+    // Only the additional minutes outside work already credited are payable here.
+    const alreadyWorked = mergeIntervals([...worked, ...priorNightCoverage(month)]);
+    const extraHours = duration(subtractIntervals(extra, alreadyWorked));
+    return {base, reduction, extra: extraHours, hours: base - reduction + extraHours};
+  }
+
+  const defaultNightAuto = () => currentMonth >= browserMonth();
+  const nightAuto = params => params.nightAutoV45 ?? defaultNightAuto();
+  const calendarFor = month => month?.useShiftCalendar ? window.salaryShiftTotals?.(month) : null;
+
+  if (typeof defaults !== 'undefined') defaults.nightHoursPerShift = FULL_NIGHT_PAID;
+  const prevEnsureMonth = ensureMonth;
+  ensureMonth = function(key) {
+    const existed = !!app.months[key];
+    const month = prevEnsureMonth(key);
+    if (!existed) {
+      month.params.nightAutoV45 = true;
+      month.params.nightHoursPerShift = FULL_NIGHT_PAID;
+    }
+    return month;
+  };
+
+  const actualInput = el('nightHoursActual');
+  const perShiftInput = el('nightHoursPerShift');
+  const shiftsInput = el('nightShifts');
+  if (perShiftInput) {
+    perShiftInput.value = '7,5';
+    perShiftInput.readOnly = true;
+    const label = perShiftInput.closest('label');
+    const spans = label ? label.querySelectorAll('.label span') : [];
+    if (spans[0]) spans[0].textContent = 'Оплачиваемых ночных часов за штатную ночь';
+    if (spans[1]) spans[1].textContent = REGULAR_BREAK_TEXT;
+    else if (label && label.querySelector('.label')) {
+      const hint = document.createElement('span'); hint.className='hint'; hint.textContent=REGULAR_BREAK_TEXT; label.querySelector('.label').appendChild(hint);
+    }
+  }
+  if (actualInput) {
+    const label = actualInput.closest('label');
+    const spans = label ? label.querySelectorAll('.label span') : [];
+    if (spans[0]) spans[0].textContent = 'Ночных часов всего';
+    const formula = 'авто: смены × 7,5 + оплаченные выходы и сверхурочные − ночной отгул';
+    if (spans[1]) spans[1].textContent = formula;
+    else if (label && label.querySelector('.label')) {
+      const hint = document.createElement('span'); hint.className='hint'; hint.textContent=formula; label.querySelector('.label').appendChild(hint);
+    }
+    if (!el('nightAutoToggle')) {
+      const autoLabel = document.createElement('label');
+      autoLabel.innerHTML = '<div class="label"><span>Авторасчёт ночных</span><span class="hint">отдельно от календаря и ручных часов выходных и сверхурочных</span></div><select id="nightAutoToggle"><option value="1">Включён</option><option value="0">Ручной режим</option></select>';
+      label.insertAdjacentElement('afterend', autoLabel);
+    }
+  }
+
+  const stats = document.querySelector('.ledger-stats');
+  if (stats && !el('logNightBase')) {
+    stats.insertAdjacentHTML('beforeend', '<div class="stat"><span>Ночные по графику</span><b id="logNightBase">0 ч</b></div><div class="stat"><span>Ночные за дополнительные выходы</span><b id="logNightWeekend">0 ч</b></div><div class="stat"><span>Ночные снято отгулами</span><b id="logNightReduction">0 ч</b></div>');
+  } else if (stats && !el('logNightWeekend')) {
+    const baseStat = el('logNightBase')?.closest('.stat');
+    if (baseStat) baseStat.insertAdjacentHTML('afterend','<div class="stat"><span>Ночные за дополнительные выходы</span><b id="logNightWeekend">0 ч</b></div>');
+  }
+
+  const paidHoursText = new Intl.NumberFormat('ru-RU', {
+    minimumFractionDigits: 1, maximumFractionDigits: 1
   });
-  if(typeof defaults!=='undefined')defaults.nightHoursPerShift=FULL_NIGHT_PAID;
+  const decimalText = value => String(value).replace('.', ',');
+  const manualHours = el('payrollHours');
+  const hourSource = document.createElement('span');
+  hourSource.className = 'small';
+  manualHours.closest('label').append(hourSource);
+  const manualCardHint = manualHours.closest('.card')?.querySelector('.card-head .small');
+  if (manualCardHint) manualCardHint.textContent = 'Источники часов указаны в форме';
 
-  const prevEnsureMonth=ensureMonth;
-  ensureMonth=function(key){const existed=!!app.months[key],m=prevEnsureMonth(key);if(!existed&&m&&m.params){m.params.nightAutoV45=true;m.params.nightHoursPerShift=FULL_NIGHT_PAID;}return m;};
+  const baseEffective = effectiveParams;
+  effectiveParams = function(params, entries, month = app.months[currentMonth]) {
+    const calendar = calendarFor(month);
+    const p = baseEffective(calendar ? {...params, baseHours: calendar.hours} : params, entries);
+    if (calendar) p.nightShifts = calendar.nights;
+    if (nightAuto(params)) p.nightHoursActual = nightTotals(params, entries, calendar, month).hours;
+    return p;
+  };
 
-  const actualInput=el('nightHoursActual'),perShiftInput=el('nightHoursPerShift'),shiftsInput=el('nightShifts');
-  if(perShiftInput){
-    perShiftInput.value='7,5';perShiftInput.readOnly=true;
-    const label=perShiftInput.closest('label'),spans=label?label.querySelectorAll('.label span'):[];
-    if(spans[0])spans[0].textContent='Оплачиваемых ночных часов за штатную ночь';
-    if(spans[1])spans[1].textContent=REGULAR_BREAK_TEXT;
-    else if(label&&label.querySelector('.label')){const hint=document.createElement('span');hint.className='hint';hint.textContent=REGULAR_BREAK_TEXT;label.querySelector('.label').appendChild(hint);}
-  }
-  if(actualInput){
-    const label=actualInput.closest('label'),spans=label?label.querySelectorAll('.label span'):[],formula='авто: смены × 7,5 + ночные выходных − ночной отгул';
-    if(spans[0])spans[0].textContent='Ночных часов всего';
-    if(spans[1])spans[1].textContent=formula;
-    else if(label&&label.querySelector('.label')){const hint=document.createElement('span');hint.className='hint';hint.textContent=formula;label.querySelector('.label').appendChild(hint);}
-    if(!el('nightAutoToggle')){const autoLabel=document.createElement('label');autoLabel.innerHTML='<div class="label"><span>Авторасчёт ночных</span><span class="hint">штатные ночи + выходные за оплату − отгулы</span></div><select id="nightAutoToggle"><option value="1">Включён</option><option value="0">Ручной режим</option></select>';label.insertAdjacentElement('afterend',autoLabel);}
-  }
-
-  const stats=document.querySelector('.ledger-stats');
-  if(stats&&!el('logNightBase'))stats.insertAdjacentHTML('beforeend','<div class="stat"><span>Ночные по графику</span><b id="logNightBase">0 ч</b></div><div class="stat"><span>Ночные из выходных</span><b id="logNightWeekend">0 ч</b></div><div class="stat"><span>Ночные снято отгулами</span><b id="logNightReduction">0 ч</b></div>');
-  else if(stats&&!el('logNightWeekend')){const baseStat=el('logNightBase')?.closest('.stat');if(baseStat)baseStat.insertAdjacentHTML('afterend','<div class="stat"><span>Ночные из выходных</span><b id="logNightWeekend">0 ч</b></div>');}
-
-  function modeFor(p){return el('nightAutoToggle')?el('nightAutoToggle').value==='1':p&&p.nightAutoV45===true;}
-  function syncNightHours(save=true){
-    if(!currentMonth)return null;
-    const m=ensureMonth(currentMonth),p=m.params,auto=modeFor(p);
-    p.nightAutoV45=auto;p.nightHoursPerShift=FULL_NIGHT_PAID;if(perShiftInput)perShiftInput.value='7,5';
-    const shifts=Math.max(0,num(shiftsInput?shiftsInput.value:p.nightShifts));
-    const base=round2(shifts*FULL_NIGHT_PAID),weekend=weekendNightHours(m.entries||[]),reduction=round2(Math.min(base,(m.useShiftCalendar && window.salaryShiftTotals ? window.salaryShiftTotals(m).reduction : nightReduction(m.entries || [])))),actual=round2(Math.max(0,base-reduction)+weekend);
-    if(auto){p.nightShifts=shifts;p.nightHoursActual=actual;if(actualInput)actualInput.value=String(actual).replace('.',',');}
-    if(actualInput)actualInput.readOnly=auto;
-    if(el('logNightBase'))el('logNightBase').textContent=qty(base)+' ч';
-    if(el('logNightWeekend'))el('logNightWeekend').textContent=weekend?'+'+qty(weekend)+' ч':'0 ч';
-    if(el('logNightReduction'))el('logNightReduction').textContent=reduction?'−'+qty(reduction)+' ч':'0 ч';
-    if(save)saveApp();
-    return {auto,base,weekend,reduction,actual};
-  }
-
-  // Compare the same month with and without this journal row.
   function journalImpact(params, entries, remaining) {
-    const month = ensureMonth(currentMonth);
-    function scenario(rows) {
-      const p = {...params};
-      const plan = month.useShiftCalendar && window.salaryShiftTotals
-        ? window.salaryShiftTotals({...month, entries: rows}) : null;
-      if (plan) p.baseHours = plan.hours;
-      const base = (plan ? plan.nights : num(p.nightShifts)) * FULL_NIGHT_PAID;
-      const loss = plan ? plan.reduction : nightReduction(rows);
-      const nights = Math.max(0, base - loss) + weekendNightHours(rows);
-      return {effective: effectiveParams(p, rows), nights};
+    const sources = aggregate(entries);
+    const full = effectiveParams(params, entries);
+    const without = effectiveParams(params, remaining);
+    if (!params.payrollHours) {
+      // Removing the final entry compares against zero from the same journal source.
+      const totals = aggregate(remaining);
+      if (sources.weekendCount) without.weekendHours = totals.weekend;
+      if (sources.overtimeCount) without.overtimeHours = totals.overtime;
     }
-    const withRow = scenario(entries), withoutRow = scenario(remaining);
-    if (params.nightAutoV45) {
-      withRow.effective.nightHoursActual = withRow.nights;
-      withoutRow.effective.nightHoursActual = withoutRow.nights;
-    } else {
-      // Forecast the marginal night premium even with a manual monthly total.
-      const delta = withRow.nights - withoutRow.nights;
-      withoutRow.effective.nightHoursActual = Math.max(0,num(params.nightHoursActual) - delta);
-      withRow.effective.nightHoursActual = withoutRow.effective.nightHoursActual + delta;
-    }
-    return round2(calculate(withRow.effective).totalInHand - calculate(withoutRow.effective).totalInHand);
+    const forecastTax = {taxActual: 0, taxActualV35: 0};
+    return round2(calculate(full, forecastTax).totalInHand - calculate(without, forecastTax).totalInHand);
   }
   entryImpact = (entry, params, entries) =>
     journalImpact(params, entries, entries.filter(e => e.id !== entry.id));
@@ -115,42 +214,199 @@
     output.className = impact >= 0 ? 'positive' : 'danger';
   };
 
-  const prevReadParams=readParams;
-  readParams=function(){const p=prevReadParams(),old=app.months?.[currentMonth]?.params;p.nightAutoV45=el('nightAutoToggle')?el('nightAutoToggle').value==='1':!!old?.nightAutoV45;p.nightHoursPerShift=FULL_NIGHT_PAID;return p;};
-  const prevWriteParams=writeParams;
-  writeParams=function(p){prevWriteParams(p);if(perShiftInput)perShiftInput.value='7,5';if(el('nightAutoToggle'))el('nightAutoToggle').value=p?.nightAutoV45===true?'1':'0';if(actualInput)actualInput.readOnly=p?.nightAutoV45===true;};
-
-  function appendNightNote(){
-    if(!el('durationNote'))return;
-    const type=el('entryType')?.value;
-    if(type==='compUse'){
-      const cut=paidNightOverlap(el('entryStart')?.value,el('entryEnd')?.value);
-      if(cut>0)el('durationNote').textContent+=` Ночные автоматически уменьшатся на ${qty(cut)} ч; для штатной ночи обед 23:00–23:30 уже учтён.`;
-    }else if(type==='weekend'){
-      const add=weekendNightOverlap(el('entryStart')?.value,el('entryEnd')?.value);
-      if(add>0)el('durationNote').textContent+=` В ночные автоматически добавится ${qty(add)} ч; в выходной обед не вычитается, максимум 8 ч за ночь.`;
+  const prevReadParams = readParams;
+  readParams = function() {
+    const p = prevReadParams();
+    const month = app.months[currentMonth];
+    const old = month?.params;
+    p.nightAutoV45 = el('nightAutoToggle').value === '1';
+    if (p.nightAutoV45) p.nightHoursActual = old?.nightHoursActual ?? 0;
+    if (month?.useShiftCalendar) {
+      p.baseHours = old?.baseHours ?? defaults.baseHours;
+      p.nightShifts = old?.nightShifts ?? defaults.nightShifts;
     }
+    return p;
+  };
+
+  const prevWriteParams = writeParams;
+  writeParams = function(p) {
+    prevWriteParams(p);
+    perShiftInput.value = '7,5';
+    el('nightAutoToggle').value = nightAuto(p) ? '1' : '0';
+    actualInput.readOnly = nightAuto(p);
+  };
+
+  const previousRenderPrint = renderPrint;
+  renderPrint = function(params, entries, effective, result) {
+    previousRenderPrint(params, entries, effective, result);
+    const month = app.months[currentMonth];
+    const calendar = calendarFor(month);
+    const nights = nightTotals(params, entries, calendar, month);
+    const auto = nightAuto(params);
+    actualInput.readOnly = auto;
+    if (auto) actualInput.value = paidHoursText.format(effective.nightHoursActual);
+    el('baseHours').readOnly = shiftsInput.readOnly = !!calendar;
+    if (calendar) {
+      el('baseHours').value = paidHoursText.format(calendar.hours);
+      shiftsInput.value = decimalText(calendar.nights);
+    }
+    const totals = aggregate(entries);
+    const source = count => params.payrollHours || !count ? 'вручную' : 'из журнала';
+    hourSource.textContent = 'Для начислений · выходные ' + source(totals.weekendCount)
+      + ', сверхурочные ' + source(totals.overtimeCount);
+    el('logNightBase').textContent = qty(nights.base) + ' ч';
+    el('logNightWeekend').textContent = qty(nights.extra) + ' ч';
+    el('logNightReduction').textContent = nights.reduction ? '−' + qty(nights.reduction) + ' ч' : '0 ч';
+    const paid = [effective.baseHours, effective.weekendHours, effective.overtimeHours,
+      result.nightHours, result.totalHours];
+    const ids = ['effectiveBaseHours', 'effectiveWeekendHours', 'effectiveOvertimeHours',
+      'nightHoursOut', 'totalHours'];
+    const printHours = el('printReport').querySelectorAll('.p-summary .p-box b');
+    const printIndexes = [2, 3, 4, 6];
+    ids.forEach((id, index) => {
+      const value = paidHoursText.format(paid[index]) + ' ч';
+      el(id).textContent = value;
+      const box = printHours[printIndexes[index]];
+      if (box) box.textContent = value;
+    });
+  };
+
+  el('nightAutoToggle').addEventListener('change', () => {
+    const params = ensureMonth(currentMonth).params;
+    if (el('nightAutoToggle').value === '0') {
+      actualInput.value = decimalText(params.nightHoursActual ?? 0);
+    }
+    render();
+  });
+  for (const input of [shiftsInput, perShiftInput]) {
+    input.addEventListener('input', event => {
+      // The original helper writes to the manual night field whenever shifts change.
+      event.stopImmediatePropagation();
+      render();
+    }, true);
   }
-  const prevUpdateDuration=updateDuration;
-  updateDuration=function(){prevUpdateDuration();appendNightNote();};
-  ['entryStart','entryEnd','entryType'].forEach(id=>el(id)?.addEventListener('input',()=>setTimeout(appendNightNote,0)));
 
-  const prevRender=render;
-  render=function(){const p=app.months?.[currentMonth]?.params;if(p?.nightAutoV45===true||el('nightAutoToggle')?.value==='1')syncNightHours(false);prevRender();const r=syncNightHours(false);if(r&&el('nightAutoToggle'))el('nightAutoToggle').value=r.auto?'1':'0';};
+  function appendNightNote() {
+    const type = el('entryType').value;
+    if (type !== 'compUse' && type !== 'weekend' && type !== 'overtime') return;
+    const time = clockInterval(el('entryStart').value, el('entryEnd').value);
+    const hours = time ? duration(nightIntervals(time, type === 'compUse')) : 0;
+    if (!hours) return;
+    el('durationNote').textContent += type === 'compUse'
+      ? ' Возможное уменьшение ночных за отгул: ' + qty(hours) + ' ч.'
+      : ' Пересечение с ночным временем: ' + qty(hours) + ' ч.';
+  }
+  const prevUpdateDuration = updateDuration;
+  updateDuration = function() { prevUpdateDuration(); appendNightNote(); };
+  for (const id of ['entryStart', 'entryEnd']) {
+    el(id).addEventListener('input', () => setTimeout(appendNightNote, 0));
+  }
 
-  el('nightAutoToggle')?.addEventListener('change',()=>{const m=ensureMonth(currentMonth);m.params.nightAutoV45=el('nightAutoToggle').value==='1';syncNightHours(true);render();});
-  shiftsInput?.addEventListener('input',()=>{const m=ensureMonth(currentMonth);m.params.nightAutoV45=true;if(el('nightAutoToggle'))el('nightAutoToggle').value='1';syncNightHours(true);});
+  // Keep the paid amount as entered. Auto-filled new records use the original minutes.
+  let manualEntryHours;
+  const entryHoursInput = el('entryPaidHours');
+  entryHoursInput.addEventListener('input', () => { manualEntryHours = entryHoursInput.value; });
+  const beforeEntryMode = updateEntryMode;
+  updateEntryMode = function(force) {
+    beforeEntryMode(force);
+    if (manualEntryHours !== undefined) entryHoursInput.value = manualEntryHours;
+  };
+  for (const id of ['entryStart', 'entryEnd', 'entryType']) {
+    el(id).addEventListener(id === 'entryType' ? 'change' : 'input', () => {
+      manualEntryHours = undefined;
+    }, true);
+  }
+  const beforeReset = resetEntryForm;
+  resetEntryForm = function() {
+    manualEntryHours = undefined;
+    beforeReset();
+  };
+  const beforeEdit = editEntry;
+  editEntry = function(id) {
+    manualEntryHours = undefined;
+    beforeEdit(id);
+    const entry = ensureMonth(currentMonth).entries.find(row => row.id === id);
+    if (entry && isPaidExtra(entry)) {
+      manualEntryHours = decimalText(entry.paidHours ?? 0);
+      entryHoursInput.value = manualEntryHours;
+    }
+  };
+  const beforeValidate = validateEntry;
+  validateEntry = function() {
+    const data = beforeValidate();
+    if (data && isPaidExtra(data)) {
+      const time = clockInterval(data.start, data.end);
+      if (time) {
+        data.actualHours = (time[1] - time[0]) / 60;
+        if (manualEntryHours === undefined) data.paidHours = data.actualHours;
+      }
+    }
+    return data;
+  };
 
-  const note=document.createElement('div');note.className='verified';note.style.marginTop='12px';note.id='nightAutoExplanation';
-  note.innerHTML='<b>Авторасчёт ночных:</b> штатная дневная смена <b>08:00–20:00</b>, штатная ночная <b>19:00–07:00</b>. Ночная доплата — только за <b>22:00–06:00</b>. Штатная полная ночь даёт <b>7,5 ч</b> (минус обед 23:00–23:30). Для «Выходной — за оплату» считаем фактическое пересечение с 22:00–06:00 <b>без вычета обеда</b>, максимум <b>8 ч</b>. «Отгул — использован» уменьшает ночные только в своей части окна 22:00–06:00.';
-  const ledger=document.querySelector('.ledger .body')||document.querySelector('section.card .body'),oldNote=document.getElementById('nightAutoExplanation');
-  if(oldNote)oldNote.replaceWith(note);else if(ledger)ledger.appendChild(note);
+  const explanation = document.createElement('div');
+  explanation.className = 'verified';
+  explanation.id = 'nightAutoExplanation';
+  explanation.textContent = 'Ночная доплата действует с 22:00 до 06:00. Штатная ночь даёт 7,5 ч с учётом обеда 23:00–23:30. Выходные и сверхурочные за оплату учитываются по времени пересечения. Использованный ночной отгул уменьшает доплату.';
+  const oldExplanation = el('nightAutoExplanation');
+  if (oldExplanation) oldExplanation.replaceWith(explanation);
+  else document.querySelector('.ledger .body')?.append(explanation);
 
-  const footer=document.querySelector('.footer');
-  if(footer)footer.textContent='PWA 6.9 · штатная ночь 7,5 ч · выходные: ночные по факту до 8 ч · авто-коррекция по отгулам · архив месяцев · PDF.';
+  const section = el('extraHours')?.closest('.weekend');
+  if (!section) return;
+  const label = document.createElement('label');
+  label.innerHTML = '<input id="extraNightShift" type="checkbox" style="width:auto"> Ночной выход (ориентир с 19:00)';
+  el('extraHours').closest('label').after(label);
+  const nightHint = document.createElement('small');
+  nightHint.id = 'extraNightHint';
+  label.after(nightHint);
+  const overtime = document.createElement('div');
+  overtime.style.marginTop='16px';
+  overtime.innerHTML = '<h3>Прогноз сверхурочных за оплату</h3><label>Часов (1–4)<input id="forecastOvertimeHours" type="number" min="1" max="4" step="1" value="1" inputmode="numeric"></label><label>Начало сверхурочных (по желанию)<input id="forecastOvertimeStart" type="time"></label><div id="forecastOvertimeButtons" class="quick-buttons"></div><div class="weekend-result"><span>Добавится на руки</span><strong id="forecastOvertimeResult"></strong></div>';
+  section.append(overtime);
+  for (let hours=1;hours<=4;hours++) {
+    const btn=document.createElement('button');
+    btn.type='button';btn.textContent=hours+' ч';
+    btn.onclick=()=>{el('forecastOvertimeHours').value=hours;renderForecast();};
+    el('forecastOvertimeButtons').append(btn);
+  }
+  function estimatedNights(hours) {
+    // Starting at 19:00, each 24-hour period includes 22:00–06:00.
+    return Math.floor(hours/24)*8+Math.max(0,Math.min(hours%24,11)-3);
+  }
+  function renderForecast() {
+    const month=ensureMonth(currentMonth);
+    const p = {...effectiveParams(month.params, month.entries || []), taxActual: 0, taxActualV35: 0};
+    const baseline = calculate(p).totalInHand;
+    function weekendImpact(hours) {
+      const night=el('extraNightShift').checked ? estimatedNights(hours) : 0;
+      return round2(calculate({...p,weekendHours:num(p.weekendHours)+hours,
+        nightHoursActual:num(p.nightHoursActual)+night}).totalInHand-baseline);
+    }
+    const hours=Math.max(0,num(el('extraHours').value));
+    el('extraResult').textContent='+'+money(weekendImpact(hours));
+    el('extra12').textContent=money(weekendImpact(12));
+    el('extraPerHour').textContent=money(round2(weekendImpact(12)/12));
+    el('extraNightHint').textContent=el('extraNightShift').checked
+      ? 'Ориентир: '+qty(estimatedNights(hours))+' ночных ч, начало в 19:00, окно 22:00–06:00 без вычета обеда. Итог по факту — в журнале.'
+      : '';
+    const requested=num(el('forecastOvertimeHours').value);
+    const valid=Number.isInteger(requested)&&requested>=1&&requested<=4;
+    el('forecastOvertimeHours').setCustomValidity(valid?'':'Укажи целое число от 1 до 4');
+    const start = clockMin(el('forecastOvertimeStart').value);
+    const night = valid && start !== null ? duration(nightIntervals([start, start + requested * 60])) : 0;
+    el('forecastOvertimeResult').textContent=valid
+      ? '+'+money(round2(calculate(p, {overtimeHours: num(p.overtimeHours) + requested,
+        nightHoursActual: num(p.nightHoursActual) + night}).totalInHand-baseline))
+      : 'Выбери 1–4 часа';
+  }
+  el('extraNightShift').onchange=renderForecast;
+  el('forecastOvertimeHours').oninput = el('forecastOvertimeStart').oninput = renderForecast;
+  const previousPrint = renderPrint;
+  renderPrint = function(...args) { previousPrint(...args); renderForecast(); };
+  renderForecast();
 
-  if(el('nightAutoToggle')){const p=ensureMonth(currentMonth).params;el('nightAutoToggle').value=p.nightAutoV45===true?'1':'0';}
-  syncNightHours(true);render();
+  writeParams(ensureMonth(currentMonth).params);
 })();
 
 (() => {
@@ -210,26 +466,15 @@
   function scheduled(month) { return month.shiftCalendar || {}; }
   function types(month,date) { return vacationDates(month)[date] ? [] : (scheduled(month)[date] || []).filter(k => Object.hasOwn(kinds,k)); }
   function totals(month) {
-    let hours = 0, nights = 0, reduction = 0;
+    let hours = 0;
+    const nightDates = [];
     for (const date of Object.keys(scheduled(month))) {
-      for (const k of types(month,date)) {
-        const [, , , credit, segments] = kinds[k];
-        hours += credit;
-        if (k !== "night") continue;
-        nights++;
-        const absent = new Set();
-        for (const e of month.entries || []) {
-          if (e.date !== date || e.type !== 'compUse' || !e.start || !e.end) continue;
-          const mins = v => Number(v.slice(0,2))*60 + Number(v.slice(3));
-          let a = mins(e.start), b = mins(e.end);
-          if (k === 'night' && a < 420) a += 1440;
-          if (b < a) b += 1440;
-          for (const [lo,hi] of segments) for (let t=Math.max(a,lo); t<Math.min(b,hi); t++) absent.add(t);
-        }
-        for (const t of absent) if (t >= 1320 && t < 1800) reduction += 1/60;
+      for (const kind of types(month,date)) {
+        hours += kinds[kind][3];
+        if (kind === 'night') nightDates.push(date);
       }
     }
-    return {hours:round2(hours), nights, reduction:round2(reduction)};
+    return {hours: round2(hours), nights: nightDates.length, nightDates};
   }
   window.salaryShiftTotals = totals;
   const extraBank = 'overtimeComp';
@@ -413,9 +658,16 @@
     el('scQuickType').value=type;el('scFrom').value=start;savePendingStart();
   };
   function quickHours() {
-    const actual = durationHours(el('scFrom').value, el('scTo').value);
-    const bank = el('scQuickType').value === 'compEarn';
-    return {actual, credit:bank ? num(el('compEarnPerShift').value)||11.2 : actual};
+    const start = normalizeClockValue(el('scFrom').value), end = normalizeClockValue(el('scTo').value);
+    const actual = durationHours(start, end);
+    const type = el('scQuickType').value;
+    const exact = Math.round(actual * 60) / 60;
+    const old = ensureMonth(workMonth).entries.find(e => e.id === extraEditId);
+    if (type === 'weekend' || type === 'overtime') {
+      const unchanged = old?.type === type && old.start === start && old.end === end;
+      return {actual: exact, credit: unchanged ? old.paidHours : exact};
+    }
+    return {actual, credit: type === 'compEarn' ? num(el('compEarnPerShift').value) || 11.2 : actual};
   }
   function previewWork() {
     const {actual,credit} = quickHours();
@@ -648,17 +900,21 @@
       ? 'Часы для зарплаты берутся из отмеченных смен. Отгул списывается из банка. Тарифные часы сохраняются. В ночную смену уменьшается доплата за пропущенные ночные часы.'
       : 'Часы для зарплаты задаются вручную. Включи после заполнения графика, чтобы подставить часы и число ночных смен.';
   }
-  el('scUse').onchange=()=>{ensureMonth(currentMonth).useShiftCalendar=el('scUse').checked;render();};
-  const originalRender=render;
-  render=function(){
-    const month=ensureMonth(currentMonth);
-    if(month.useShiftCalendar){
-      const total=totals(month);
-      el('baseHours').value=total.hours;
-      el('nightShifts').value=total.nights;
+  el('scUse').onchange = () => {
+    const month = ensureMonth(currentMonth);
+    month.useShiftCalendar = el('scUse').checked;
+    if (!month.useShiftCalendar) {
+      for (const id of ['baseHours', 'nightShifts']) {
+        el(id).value = String(month.params[id] ?? defaults[id]).replace('.', ',');
+      }
     }
-    el('baseHours').readOnly=el('nightShifts').readOnly=!!month.useShiftCalendar;
-    originalRender();draw();renderPending();
+    render();
+  };
+  const originalRender = render;
+  render = function() {
+    originalRender();
+    draw();
+    renderPending();
   };
   const entryLabel=el('entryDate').closest('label')?.querySelector('.label span');
   if(entryLabel)entryLabel.textContent='Дата начала смены';
@@ -683,65 +939,8 @@
   grid.addEventListener('click',()=>{dateMode.value='shift';});
   const editBeforeCalendar=editEntry;
   editEntry=function(id){dateMode.value='shift';editBeforeCalendar(id);};
-  // Capture before the legacy input helper overwrites manually entered hours.
-  el('nightShifts').addEventListener('input',event=>{
-    if(el('nightAutoToggle').value==='0'){event.stopImmediatePropagation();render();}
-  },true);
   draw();
   render();
-})();
-
-(() => {
-  const section = el('extraHours')?.closest('.weekend');
-  if (!section) return;
-  const label = document.createElement('label');
-  label.innerHTML = '<input id="extraNightShift" type="checkbox" style="width:auto"> Ночной выход (ориентир с 19:00)';
-  el('extraHours').closest('label').after(label);
-  const nightHint = document.createElement('small');
-  nightHint.id = 'extraNightHint';
-  label.after(nightHint);
-  const overtime = document.createElement('div');
-  overtime.style.marginTop='16px';
-  overtime.innerHTML = '<h3>Прогноз сверхурочных за оплату</h3><label>Часов (1–4)<input id="forecastOvertimeHours" type="number" min="1" max="4" step="1" value="1" inputmode="numeric"></label><div id="forecastOvertimeButtons" class="quick-buttons"></div><div class="weekend-result"><span>Добавится на руки</span><strong id="forecastOvertimeResult"></strong></div>';
-  section.append(overtime);
-  for (let hours=1;hours<=4;hours++) {
-    const btn=document.createElement('button');
-    btn.type='button';btn.textContent=hours+' ч';
-    btn.onclick=()=>{el('forecastOvertimeHours').value=hours;renderForecast();};
-    el('forecastOvertimeButtons').append(btn);
-  }
-  function estimatedNights(hours) {
-    // Starting at 19:00, each 24-hour period includes 22:00–06:00.
-    return round2(Math.floor(hours/24)*8+Math.max(0,Math.min(hours%24,11)-3));
-  }
-  function renderForecast() {
-    const month=ensureMonth(currentMonth);
-    const p=effectiveParams(month.params,month.entries||[]);
-    const baseline=calculate(p).totalInHand;
-    function weekendImpact(hours) {
-      const night=el('extraNightShift').checked ? estimatedNights(hours) : 0;
-      return round2(calculate({...p,weekendHours:num(p.weekendHours)+hours,
-        nightHoursActual:num(p.nightHoursActual)+night}).totalInHand-baseline);
-    }
-    const hours=Math.max(0,num(el('extraHours').value));
-    el('extraResult').textContent='+'+money(weekendImpact(hours));
-    el('extra12').textContent=money(weekendImpact(12));
-    el('extraPerHour').textContent=money(round2(weekendImpact(12)/12));
-    el('extraNightHint').textContent=el('extraNightShift').checked
-      ? 'Ориентир: '+qty(estimatedNights(hours))+' ночных ч, начало в 19:00, окно 22:00–06:00 без вычета обеда. Итог по факту — в журнале.'
-      : '';
-    const requested=num(el('forecastOvertimeHours').value);
-    const valid=Number.isInteger(requested)&&requested>=1&&requested<=4;
-    el('forecastOvertimeHours').setCustomValidity(valid?'':'Укажи целое число от 1 до 4');
-    el('forecastOvertimeResult').textContent=valid
-      ? '+'+money(round2(calculate({...p,overtimeHours:num(p.overtimeHours)+requested}).totalInHand-baseline))
-      : 'Выбери 1–4 часа';
-  }
-  el('extraNightShift').onchange=renderForecast;
-  el('forecastOvertimeHours').oninput=renderForecast;
-  const previousRender=render;
-  render=function(){previousRender();renderForecast();};
-  renderForecast();
 })();
 
 (() => {
@@ -946,33 +1145,6 @@
   for(const id of ['vacationPayNet','vacationPayDate'])el(id).addEventListener('input',()=>render());
   el('vacationPayNet').addEventListener('blur',()=>{el('vacationPayNet').value=String(Math.max(0,num(el('vacationPayNet').value))).replace('.',',');render();});
   writeParams(ensureMonth(currentMonth).params);
-  render();
-})();
-
-(() => {
-  // Calendar mode owns night hours, including comp leave, independently of the manual toggle.
-  const beforeEffective = effectiveParams;
-  effectiveParams = function(params, entries) {
-    const p = beforeEffective(params, entries);
-    const month = app.months?.[currentMonth];
-    if (month?.useShiftCalendar && window.salaryShiftTotals) {
-      const rows = entries || [];
-      const total = window.salaryShiftTotals({...month, entries: rows});
-      const clock = value => Number(value.slice(0,2))*60+Number(value.slice(3));
-      let weekend = 0;
-      for (const e of rows) {
-        if (e.type !== 'weekend' || !e.start || !e.end) continue;
-        const a=clock(e.start); let b=clock(e.end);
-        if(b<a)b+=1440;
-        let mins=0;
-        for(const [lo,hi] of [[0,360],[1320,1800]])mins+=Math.max(0,Math.min(b,hi)-Math.max(a,lo));
-        weekend+=Math.min(480,mins)/60;
-      }
-      p.nightShifts = total.nights;
-      p.nightHoursActual = round2(Math.max(0,total.nights*7.5-total.reduction)+weekend);
-    }
-    return p;
-  };
   render();
 })();
 

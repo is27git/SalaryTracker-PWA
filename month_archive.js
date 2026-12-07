@@ -79,9 +79,31 @@
     }, 80);
   }
 
+  function importMonth(month) {
+    const result = clone(month);
+    const p = result.params;
+    if (p?.__mealV34 === true) {
+      p.mealSubsidyActual = p.mealEmployeePrice ?? 0;
+      p.mealDeductionActual = p.mealFullPrice ?? 0;
+      p.taxActual = p.taxActualV35 ?? 0;
+      delete p.__mealV34;
+      delete p.mealMode;
+      delete p.mealEmployeePrice;
+      delete p.mealFullPrice;
+      delete p.taxActualV35;
+    } else if (p) {
+      result.params = normalizeParams(p);
+    }
+    return result;
+  }
+
   function mergeFullArchive(incoming) {
     app.months = app.months || {};
-    Object.assign(app.months, clone(incoming.months || {}));
+    for (const [key, month] of Object.entries(incoming.months || {})) {
+      if (/^\d{4}-\d{2}$/.test(key) && month?.params && Array.isArray(month.entries)) {
+        app.months[key] = importMonth(month);
+      }
+    }
     app.presets = app.presets || {};
     if (incoming.presets) {
       app.presets.gradeRates = Object.assign({}, app.presets.gradeRates || {}, incoming.presets.gradeRates || {});
@@ -94,7 +116,7 @@
     if (payload && payload.format === FORMAT_MONTH && /^\d{4}-\d{2}$/.test(payload.month || '') && payload.data) {
       const key = payload.month;
       if (app.months && app.months[key] && !confirm(`${monthTitle(key)} уже есть. Заменить его данными из JSON?`)) return;
-      app.months = app.months || {}; app.months[key] = clone(payload.data);
+      app.months = app.months || {}; app.months[key] = importMonth(payload.data);
       if (typeof saveApp === 'function') saveApp();
       refreshArchiveList(); openMonth(key);
       alert(`${monthTitle(key)} импортирован. Его можно редактировать как обычный месяц.`); return;
