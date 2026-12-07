@@ -457,6 +457,16 @@
     previewNative: input => prepareNative(input).message,
     restoreNative: input => { transaction(prepareNative(input).result); return true; },
     install,
+    readView() {
+      const selected = liveSelection();
+      const official = dbFor('payroll').months[selected.month]?.values ?? {};
+      return {
+        ...selected,
+        official,
+        derived: derivedTotals(official),
+        factMonth: dbFor('actual')?.months[selected.month],
+      };
+    },
   };
 
   let needsRecovery = false;
@@ -706,6 +716,16 @@
             <option value="hide-payroll">План и Факт</option>
           </select></label>
           <p id="salaryDifferenceDirection">Разница · Расчётка − Факт</p>
+          <div class="st-compare-overview" id="salaryComparisonTotals"></div>
+          <div class="st-compare-controls">
+            <label><span>Раздел</span><select id="salaryCompareGroup">
+              <option value="">Все показатели</option><option value="Часы">Часы</option>
+              <option value="Параметры">Параметры</option><option value="Начисления">Начисления</option>
+              <option value="Удержания">Удержания</option><option value="Итоги">Итоги</option>
+            </select></label>
+            <label class="st-checkbox"><input type="checkbox" id="salaryOnlyDifferences"> Только расхождения</label>
+          </div>
+          <p id="salaryCompareEmpty" hidden>По выбранному фильтру расхождений нет.</p>
           <table id="salaryCompare"><thead><tr><th>Показатель</th><th class="plan">План</th>
             <th class="actual">Факт</th><th class="payroll">Расчётка</th><th>Разница</th></tr></thead><tbody></tbody></table>
         </details>
@@ -823,6 +843,7 @@
       const compareFact = pair === 'hide-payroll';
       const compared = compareFact ? b : row?.value;
       let state = compareFact ? 'Нет данных Факта' : 'Нет официальных данных';
+      tr.dataset.differs = 'false';
       if (!compareFact && row?.source === 'draft') state = 'Предварительное значение';
       if (compared !== undefined && (compareFact || row?.source === 'official')) {
         if (reference === undefined) state = referenceIsPlan ? 'Нет данных Плана' : 'Нет данных Факта';
@@ -830,6 +851,7 @@
           const equal = unit === 'text' ? compared === reference : unit === 'money'
             ? round2(compared - reference) === 0 : Math.abs(compared - reference) < 1e-8;
           state = equal ? 'Совпадает' : 'Расхождение';
+          tr.dataset.differs = String(!equal);
           cell.textContent = unit === 'text' ? '—' :
             display(unit === 'money' ? round2(compared - reference) : compared - reference, unit);
         }
@@ -843,24 +865,52 @@
     }
 
     const narrowComparison = window.matchMedia('(max-width:620px)');
-    function paintComparison(values, derived) {
-      const plan = calculatedFields('plan', sheetKey);
-      const fact = calculatedFields('actual', sheetKey);
+    function paintComparison() {
+      const {month} = liveSelection();
+      const values = official(month)?.values ?? {}, derived = derivedTotals(values);
+      const plan = calculatedFields('plan', month);
+      const fact = calculatedFields('actual', month);
       const table = el('salaryCompare');
-      const pair = narrowComparison.matches ? el('salaryComparePair').value : 'hide-plan';
+      const pair = el('salaryComparePair').value;
       table.className = pair;
       el('salaryDifferenceDirection').textContent = 'Разница · ' + ({
         'hide-plan': 'Расчётка − Факт', 'hide-fact': 'Расчётка − План', 'hide-payroll': 'Факт − План'
       })[pair];
+      const totals = el('salaryComparisonTotals');
+      totals.replaceChildren();
+      for (const [id, label] of [['gross', 'Разница начислений'], ['totalInHand', 'Разница на руки']]) {
+        const reference = (pair === 'hide-plan' ? fact : plan)[id];
+        const compared = pair === 'hide-payroll' ? fact[id]
+          : values[id]?.source === 'official' ? values[id].value : undefined;
+        const metric = document.createElement('div'), name = document.createElement('span');
+        const number = document.createElement('b');
+        name.textContent = label;
+        const amount = reference !== undefined && compared !== undefined ? round2(compared - reference) : undefined;
+        number.textContent = amount === undefined ? 'Нет данных' : (amount > 0 ? '+' : '') + money(amount);
+        metric.append(name, number);
+        totals.append(metric);
+      }
       const body = table.tBodies[0];
       body.replaceChildren();
-      for (const [title, , rows] of groups) {
+      const selectedGroup = el('salaryCompareGroup').value;
+      const differences = el('salaryOnlyDifferences').checked;
+      const sections = groups.flatMap(([title, , rows]) => title === 'Удержания и итоги'
+        ? [['Удержания', rows.filter(([id]) => ['tax', 'advance', 'mealDeduction', 'otherDeduction'].includes(id))],
+           ['Итоги', rows.filter(([id]) => !['tax', 'advance', 'mealDeduction', 'otherDeduction'].includes(id))]]
+        : [[title, rows]]);
+      for (const [title, rows] of sections) {
+        if (selectedGroup && title !== selectedGroup) continue;
+        const visible = rows.map(([id]) => compareRow(id, plan[id], fact[id], values[id], derived[id], pair))
+          .filter(row => !differences || row.dataset.differs === 'true');
+        if (!visible.length) continue;
         const head = body.insertRow().insertCell();
         head.colSpan = 5;
         head.textContent = title;
-        for (const [id] of rows) body.append(compareRow(id, plan[id], fact[id], values[id], derived[id], pair));
+        body.append(...visible);
       }
+      el('salaryCompareEmpty').hidden = body.rows.length > 0;
     }
+    window.salaryArchive.refreshComparison = paintComparison;
 
     function paintSheet() {
       const month = official(sheetKey), values = month?.values ?? {};
@@ -879,7 +929,7 @@
         if (sheetDerived.has(id)) sheetDerived.get(id).textContent = !record && derived[id] !== undefined
           ? 'Расчётный · ' + display(derived[id], 'money') : '';
       }
-      if (el('salaryCompareSection').open) paintComparison(values, derived);
+      if (el('salaryCompareSection').open) paintComparison();
     }
 
     function paintArchive() {
@@ -986,9 +1036,9 @@
         savePayroll(db);
       } catch (error) { status.textContent = error.message; }
     };
-    el('salaryCompareSection').ontoggle = () => { if (view) paintSheet(); };
-    el('salaryComparePair').onchange = () => { if (view) paintSheet(); };
-    narrowComparison.addEventListener('change', () => { if (view) paintSheet(); });
+    el('salaryCompareSection').ontoggle = () => { if (el('salaryCompareSection').open) paintComparison(); };
+    for (const id of ['salaryComparePair', 'salaryCompareGroup', 'salaryOnlyDifferences']) el(id).onchange = paintComparison;
+    narrowComparison.addEventListener('change', () => { if (el('salaryCompareSection').open) paintComparison(); });
 
     const exportAll = () => {
       if (!view) saveCurrentParams();

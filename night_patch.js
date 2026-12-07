@@ -60,6 +60,11 @@
     return result;
   }
 
+  window.salaryNightInterval = (start, end) => {
+    const range = clockInterval(start, end);
+    return range ? duration(nightIntervals(range)) : 0;
+  };
+
   function duration(ranges) {
     return ranges.reduce((minutes, [start, end]) => minutes + end - start, 0) / 60;
   }
@@ -567,19 +572,36 @@
   function showExistingWork(date) {
     existingWork.replaceChildren();
     const month=ensureMonth(workMonth);
-    for (const entry of month.entries.filter(e=>e.date===date&&Object.hasOwn(recordLabels,e.type))) {
+    for (const entry of month.entries.filter(e => e.date === date)) {
       const row=document.createElement('div');row.className='sc-existing';
       const text=document.createElement('span');
-      text.textContent=recordLabels[entry.type]+' · '+entry.start+'–'+entry.end+' · '+qty(entry.paidHours)+' ч ';
+      const label = recordLabels[entry.type] || typeLabels[entry.type] || entry.type;
+      text.textContent = label + (entry.start || entry.end ? ' · ' + (entry.start || '—') + '–' + (entry.end || '—') : '')
+        + (entry.type !== 'note' ? ' · ' + qty(entry.paidHours) + ' ч' : '');
+      if (entry.comment) text.textContent += ' · ' + entry.comment;
       const remove=document.createElement('button');
       remove.type='button';remove.textContent='Удалить';remove.className='sc-delete';
       remove.onclick=()=>{
-        if(!confirm('Удалить '+recordLabels[entry.type]+' за '+date+'?'))return;
+        if(!confirm('Удалить '+label+' за '+date+'?'))return;
         month.entries=month.entries.filter(e=>e.id!==entry.id);
         saveApp();quick.close();render();
       };
       const edit=document.createElement('button');edit.type='button';edit.textContent='Изменить';
-      edit.onclick=()=>{extraEditId=entry.id;if(!Array.from(el('scQuickType').options).some(o=>o.value===entry.type))el('scQuickType').add(new Option(recordLabels[entry.type],entry.type));el('scQuickType').value=entry.type;el('scFrom').value=entry.start;el('scTo').value=entry.end;previewWork();};
+      edit.onclick = () => {
+        if (window.salaryRedesign) {
+          quick.close();
+          editEntry(entry.id);
+          return;
+        }
+        extraEditId = entry.id;
+        if (!Array.from(el('scQuickType').options).some(o => o.value === entry.type)) {
+          el('scQuickType').add(new Option(label, entry.type));
+        }
+        el('scQuickType').value = entry.type;
+        el('scFrom').value = entry.start;
+        el('scTo').value = entry.end;
+        previewWork();
+      };
       const actions=document.createElement('div');actions.className='sc-record-actions';actions.append(edit,remove);
       row.append(text,actions);existingWork.append(row);
     }
@@ -641,6 +663,7 @@
       date:workDate, type:el('scQuickType').value, start, end:'',createdAt:new Date().toISOString()};
     month.pendingWork = [...pendingList(month).filter(p => p.date !== workDate),item];
     saveApp();quick.close();render();
+    return true;
   }
   el('scSaveStart').onclick = savePendingStart;
   const journalStart = document.createElement('button');
@@ -655,7 +678,8 @@
     const start = el('entryStart').value;
     if (el('entryEnd').value.trim()) {alert('Окончание уже указано. Можно зафиксировать запись в журнале.');return;}
     selected = date;openWork(date);el('scQuickType').replaceChildren(new Option(categories[type],type));
-    el('scQuickType').value=type;el('scFrom').value=start;savePendingStart();
+    el('scQuickType').value=type;el('scFrom').value=start;
+    if (savePendingStart()) window.salaryRedesign?.closeEntry();
   };
   function quickHours() {
     const start = normalizeClockValue(el('scFrom').value), end = normalizeClockValue(el('scTo').value);
@@ -698,6 +722,19 @@
     }else if(assigned.length)el('scQuickType').value='overtime';
     el('scVacationQuick').textContent=vacationDates(ensureMonth(workMonth))[date]?'Отпуск · изменить или убрать':'Отпуск · отметить период';
     showExistingWork(date);
+    el('scQuickFullEntry')?.remove();
+    if (window.salaryRedesign) {
+      const single = document.createElement('button');
+      single.type = 'button';
+      single.id = 'scQuickFullEntry';
+      single.textContent = 'Все виды записей';
+      single.onclick = () => {
+        const type = el('scQuickType').value;
+        quick.close();
+        window.salaryRedesign.openEntry(date, type);
+      };
+      el('scConfigure').before(single);
+    }
     previewWork();if(!quick.open)quick.showModal();
   }
   for (const id of ['scFrom','scTo']) {
@@ -853,6 +890,7 @@
       const leave=(month.entries||[]).some(e=>e.type==='compUse'&&e.date===date);
       const shifts = types(month,date);
       const vacation=!!vacationDates(month)[date];
+      btn.dataset.date = date;
       btn.className = 'sc-cell' + (shifts.length ? ' sc-work' : '') + (vacation ? ' sc-vacation' : '');
       btn.setAttribute('aria-pressed',String(date===selected));
       const lines = [['sc-number', String(i)]];
@@ -875,6 +913,7 @@
         line.textContent = label;
         btn.append(line);
       }
+      window.salaryRedesign?.calendarCell(btn, month, date);
       bindDay(btn,date);
       grid.append(btn);
     }

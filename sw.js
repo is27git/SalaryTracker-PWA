@@ -1,12 +1,67 @@
-const CACHE='salarytracker-pwa-v31';
-const ASSETS=['./','./index.html','./manifest.webmanifest','./tariff_patch.js','./month_archive.js','./night_patch.js?v=6.9','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png','./icons/apple-touch-icon.png'];
-self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(url=>new Request(url,{cache:'reload'})))).then(()=>self.skipWaiting()));});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
-self.addEventListener('fetch',e=>{
-  if(e.request.method!=='GET') return;
-  if(e.request.mode==='navigate'){
-    e.respondWith(fetch(e.request).then(r=>{const copy=r.clone();caches.open(CACHE).then(c=>c.put('./index.html',copy));return r;}).catch(()=>caches.match('./index.html')));
+const PREFIX = 'salarytracker-pwa-';
+const SCOPE = self.registration.scope;
+const CACHE = PREFIX + 'v32:' + SCOPE;
+const INDEX = new URL('./index.html', SCOPE).href;
+const ASSETS = [
+  './', './index.html', './manifest.webmanifest', './tariff_patch.js?v=32', './month_archive.js?v=32',
+  './night_patch.js?v=32', './redesign.js?v=32', './redesign.css?v=32',
+  './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
+];
+
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(CACHE)
+    .then(cache => cache.addAll(ASSETS.map(path => new Request(new URL(path, SCOPE), {cache:'reload'}))))
+    .then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) {
+      if (!key.startsWith(PREFIX) || key === CACHE) continue;
+      if (key.endsWith(':' + SCOPE)) {
+        await caches.delete(key);
+      } else if (/^salarytracker-pwa-v\d+$/.test(key)) {
+        // The legacy cache had no scope in its name. Leave it if it contains
+        // entries for another installation on the same origin.
+        const requests = await (await caches.open(key)).keys();
+        const known = new Set(['', 'index.html', 'manifest.webmanifest', 'tariff_patch.js',
+          'month_archive.js', 'night_patch.js']);
+        const owned = request => {
+          if (!request.url.startsWith(SCOPE)) return false;
+          const relative = request.url.slice(SCOPE.length).split('?')[0];
+          return known.has(relative) || relative.startsWith('icons/');
+        };
+        if (requests.length && requests.every(owned)) await caches.delete(key);
+      }
+    }
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', event => {
+  const {request} = event;
+  if (request.method !== 'GET' || !request.url.startsWith(SCOPE)) return;
+  if (request.mode === 'navigate') {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      try {
+        const response = await fetch(request);
+        if (response.ok && response.headers.get('content-type')?.includes('text/html')) {
+          await cache.put(INDEX, response.clone());
+        }
+        return response;
+      } catch (_) {
+        return await cache.match(INDEX) || Response.error();
+      }
+    })());
     return;
   }
-  e.respondWith(caches.match(e.request).then(cached=>cached||fetch(e.request).then(r=>{if(r&&r.status===200&&r.type==='basic'){const copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy));}return r;})));
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    const response = await fetch(request);
+    if (response.ok && response.type === 'basic') await cache.put(request, response.clone());
+    return response;
+  })());
 });
