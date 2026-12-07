@@ -1,1 +1,8 @@
-{"versionCode":70,"versionName":"6.8","file":"SalaryTracker_6.8.apk","sha256":"36f1c19862a0d58ebc4d5085166d91528628b8095387a0d48509f7f9a8b6f872","notes":"Исправлено сохранение дотации и удержания за питание после перезапуска."}
+{
+  "versionCode": 72,
+  "versionName": "7.0 RC1",
+  "file": "SalaryTracker_7.0.0.apk",
+  "sha256": "52880b5ac20c43647c189e2b4f5f9ff69088f1c556427ac235b6af7deb30c6e2",
+  "size": 97346,
+  "notes": "Тестовый SalaryTracker 7.0 RC1. Новый мобильный интерфейс, календарь, журнал, расчёт и инструменты. Для проверки обновления и данных на Pixel."
+}
