@@ -94,16 +94,17 @@
     return {extra, leave, regular, worked: subtractIntervals(regular, leave)};
   }
 
-  function priorNightCoverage(month) {
-    if (month !== app.months[currentMonth]) return [];
-    const previous = app.months[prevMonthKey(currentMonth)];
+  function priorNightCoverage(month, context) {
+    const {months, monthKey} = context ?? {months: app.months, monthKey: currentMonth};
+    if (month !== months[monthKey]) return [];
+    const previous = months[prevMonthKey(monthKey)];
     if (!previous) return [];
-    const boundary = dateOffset(currentMonth + '-01');
+    const boundary = dateOffset(monthKey + '-01');
     const {extra, worked} = nightCoverage(previous.entries || [], calendarFor(previous));
     return mergeIntervals([...extra, ...worked].filter(([, end]) => end > boundary));
   }
 
-  function nightTotals(params, entries, calendar, month) {
+  function nightTotals(params, entries, calendar, month, context) {
     const shifts = calendar?.nights ?? Math.max(0, num(params.nightShifts));
     const base = shifts * FULL_NIGHT_PAID;
     const {extra, leave, worked} = nightCoverage(entries, calendar);
@@ -111,13 +112,12 @@
       ? Math.max(0, base - duration(worked))
       : Math.min(base, duration(leave.flatMap(range => nightIntervals(range, true))));
     // Only the additional minutes outside work already credited are payable here.
-    const alreadyWorked = mergeIntervals([...worked, ...priorNightCoverage(month)]);
+    const alreadyWorked = mergeIntervals([...worked, ...priorNightCoverage(month, context)]);
     const extraHours = duration(subtractIntervals(extra, alreadyWorked));
     return {base, reduction, extra: extraHours, hours: base - reduction + extraHours};
   }
 
-  const defaultNightAuto = () => currentMonth >= browserMonth();
-  const nightAuto = params => params.nightAutoV45 ?? defaultNightAuto();
+  const nightAuto = (params, key = currentMonth) => params.nightAutoV45 ?? (key >= browserMonth());
   const calendarFor = month => month?.useShiftCalendar ? window.salaryShiftTotals?.(month) : null;
 
   if (typeof defaults !== 'undefined') defaults.nightHoursPerShift = FULL_NIGHT_PAID;
@@ -182,11 +182,11 @@
   if (manualCardHint) manualCardHint.textContent = 'Источники часов указаны в форме';
 
   const baseEffective = effectiveParams;
-  effectiveParams = function(params, entries, month = app.months[currentMonth]) {
+  effectiveParams = function(params, entries, month = app.months[currentMonth], context) {
     const calendar = calendarFor(month);
     const p = baseEffective(calendar ? {...params, baseHours: calendar.hours} : params, entries);
     if (calendar) p.nightShifts = calendar.nights;
-    if (nightAuto(params)) p.nightHoursActual = nightTotals(params, entries, calendar, month).hours;
+    if (nightAuto(params, context?.monthKey)) p.nightHoursActual = nightTotals(params, entries, calendar, month, context).hours;
     return p;
   };
 
@@ -979,27 +979,22 @@
     el('salaryModeHint').textContent=mode==='actual'
       ? 'Факт · выполненные выходы и текущая ожидаемая зарплата.'
       : 'План · график из факта с твоими плановыми изменениями.';
-    if(el('monthArchiveCard')) {
-      const heading=el('monthArchiveCard').querySelector('h2');
-      if(heading)heading.textContent='Архив месяцев · '+(mode==='actual'?'Факт':'План');
-    }
   }
   saveApp=function(){
     app.currentMonth=currentMonth;
     if(mode==='actual')actualSave();
     else localStorage.setItem(PLAN_KEY,JSON.stringify(app));
   };
-  function switchBase(next) {
-    if(next===mode)return;
+  function switchBase(next, selectedMonth = currentMonth, syncPlan = true) {
+    if(next===mode)return true;
     saveCurrentParams();
-    const selectedMonth=currentMonth;
     let target;
     try {
       target=readStored(next==='plan'?PLAN_KEY:APP_KEY);
       if(!target && next==='plan')target=JSON.parse(JSON.stringify(app));
       if(!target || typeof target.months!=='object' || !target.months || !target.presets)throw Error();
       // Persist the initial clone before switching so failed storage cannot overwrite fact.
-      if(next==='plan') {
+      if(next==='plan' && syncPlan) {
         for(const [key,fact] of Object.entries(app.months)) {
           if(!target.months[key])target.months[key]=JSON.parse(JSON.stringify(fact));
           const plan=target.months[key];
@@ -1024,20 +1019,25 @@
         }
         localStorage.setItem(PLAN_KEY,JSON.stringify(target));
       }
-    }catch(error){alert('Не удалось открыть базу. Текущие данные сохранены.');return;}
+    }catch(error){alert('Не удалось открыть базу. Текущие данные сохранены.');return false;}
     app=target;mode=next;
-    currentMonth=selectedMonth||browserMonth();
+    currentMonth=(!syncPlan && target.currentMonth) || selectedMonth || browserMonth();
     const month=ensureMonth(currentMonth);
     el('monthPicker').value=currentMonth;
     writeParams(month.params);resetEntryForm();
     localStorage.setItem(MODE_KEY,mode);
     paintMode();render();
     document.dispatchEvent(new Event('change'));
+    return true;
   }
+  window.salarySwitchBase = switchBase;
+  window.salaryPaintMode = paintMode;
   el('salaryActual').onclick=()=>switchBase('actual');
   el('salaryPlan').onclick=()=>switchBase('plan');
   paintMode();
-  if(localStorage.getItem(MODE_KEY)==='plan')switchBase('plan');
+  if(localStorage.getItem(MODE_KEY)==='plan') {
+    if (!switchBase('plan', currentMonth, false)) localStorage.setItem(MODE_KEY, 'actual');
+  }
 })();
 
 (() => {
@@ -1217,3 +1217,5 @@
   };
   renderRegularShiftForecast(app.months[currentMonth].params);
 })();
+
+window.salaryArchive?.install();

@@ -1,160 +1,1068 @@
 (() => {
-  if (window.__salaryMonthArchiveV1) return;
-  window.__salaryMonthArchiveV1 = true;
+  if (window.salaryArchive) return;
 
-  const FORMAT_MONTH = 'salarytracker-month';
-  const FORMAT_FULL = 'salarytracker-full';
-  const SCHEMA = 1;
-  const clone = v => JSON.parse(JSON.stringify(v));
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const PLAN = 'salaryTrackerPlanV1';
+  const MODE = 'salaryTrackerModeV1';
+  const PAYROLL = 'salaryTrackerPayrollV1';
+  const VIEW = 'salaryTrackerPayrollViewV1';
+  const BACKUP = 'salaryTrackerBackupBeforeImportV1';
+  const PENDING = 'salaryTrackerImportPendingV1';
+  const KEYS = [APP_KEY, PLAN, MODE, PAYROLL, VIEW];
+  const MODES = {actual: 'Факт', plan: 'План', payroll: 'Расчётка'};
+  const FULL = 'salarytracker-full';
+  const MONTH = 'salarytracker-month';
+  const VERSION = 2;
+  const MAX_FILE_BYTES = 16 * 1024 * 1024;
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+  const read = key => JSON.parse(localStorage.getItem(key) ?? 'null');
+  const android = typeof normalizeParams !== 'function';
+  const mealFields = android ? ['mealEmployeePrice', 'mealFullPrice', 'taxActualV35']
+    : ['mealSubsidyActual', 'mealDeductionActual', 'taxActual'];
+  const standardMeal = {mode: 'manual', subsidyPerMeal: 209, costPerMeal: 305, hasManual: true};
 
-  function monthTitle(key) {
+  // Each id is shared by the official form, archive, and analytical comparison.
+  const groups = [
+    ['Часы', 'h', [
+      ['baseHours', 'Обычные тарифные часы'], ['totalHours', 'Тарифные с выходными'],
+      ['weekendHours', 'Выходные'], ['overtimeHours', 'Сверхурочные'],
+      ['nightHours', 'Ночные'], ['holidayHours', 'Праздничные'],
+    ]],
+    ['Параметры', '%', [
+      ['hourlyRate', 'Часовой тариф', 'money'], ['grade', 'Разряд', 'text'],
+      ['btkPct', 'БТК'], ['timePremiumPct', 'Премия повременщикам'],
+      ['shopPremiumPct', 'Общецеховая премия'], ['districtPct', 'Районный коэффициент'],
+      ['nightPct', 'Ночная доплата'], ['overtimeExtraPct', 'Доплата к сверхурочным'],
+      ['overtimeStimPct', 'Стимулирующие сверхурочные'], ['taxPct', 'Расчётная ставка НДФЛ'],
+    ]],
+    ['Начисления', 'money', [
+      ['basePay', 'Оплата по тарифу'], ['timePremium', 'Премия повременщикам'],
+      ['districtPay', 'Районный коэффициент'], ['weekendPay', 'Оплата выходных'],
+      ['holidayBonus', 'Праздничные'], ['overtimeBase', 'Основная оплата сверхурочных'],
+      ['overtimeExtra', 'Доплата за сверхурочные'], ['overtimeStim', 'Стимулирующие сверхурочные'],
+      ['nightPay', 'Ночные'], ['btkPay', 'БТК'], ['shopPremium', 'Общецеховая премия'],
+      ['mealSubsidy', 'Дотация на питание'], ['otherIncome', 'Прочие начисления'],
+    ]],
+    ['Удержания и итоги', 'money', [
+      ['tax', 'НДФЛ'], ['advance', 'Аванс'], ['mealDeduction', 'Удержание за питание'],
+      ['otherDeduction', 'Прочие удержания'], ['gross', 'Начислено'], ['payNow', 'К выплате'],
+      ['totalInHand', 'Всего на руки'], ['vacationPayNet', 'Отпускные · отдельная выплата'],
+    ]],
+  ];
+  const fields = new Map(groups.flatMap(([, unit, rows]) =>
+    rows.map(([id, title, custom]) => [id, {title, unit: custom || unit}])));
+  const display = (value, kind) => value === undefined ? '—' : kind === 'money' ? money(value)
+    : kind === 'text' ? String(value)
+    : new Intl.NumberFormat('ru-RU', {maximumFractionDigits: kind === 'h' ? 6 : 4}).format(value)
+      + (kind === 'h' ? ' ч' : ' %');
+
+  function requireValue(test, message) {
+    if (!test) throw new Error(message);
+  }
+
+  function monthKey(value) {
+    return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+  }
+
+  function dateKey(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }
+
+  function numberValue(value, label, min = 0, strings = false) {
+    let n = value;
+    if (strings && typeof value === 'string' && /^[+-]?\d+(?:[,.]\d+)?$/.test(value.trim())) {
+      n = Number(value.trim().replace(',', '.'));
+    }
+    requireValue(typeof n === 'number' && Number.isFinite(n) && n >= min && Math.abs(n) <= 1e10,
+      label + ' — недопустимое число');
+    return n;
+  }
+
+  function checkJson(value, depth = 0) {
+    requireValue(depth < 40, 'Слишком глубокая структура');
+    if (typeof value === 'number') requireValue(Number.isFinite(value), 'Число вне допустимого диапазона');
+    if (value === null || typeof value !== 'object') return;
+    for (const [key, item] of Object.entries(value)) {
+      requireValue(!['__proto__', 'constructor', 'prototype'].includes(key), 'Недопустимый ключ');
+      checkJson(item, depth + 1);
+    }
+  }
+
+  function checkClock(value, label, optional) {
+    if (optional && (value == null || value === '')) return;
+    requireValue(typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value), label + ' — неверное время');
+  }
+
+  function validateEntry(entry, key, pending) {
+    const label = key + ' · запись журнала';
+    requireValue(object(entry) && typeof entry.id === 'string' && /^[\w.:-]{1,128}$/.test(entry.id)
+      && dateKey(entry.date) && entry.date.startsWith(key + '-'), label + ' — неверная дата или идентификатор');
+    const types = pending ? ['weekend', 'overtime', 'compEarn', 'overtimeComp']
+      : [...Object.keys(typeLabels), 'baseMinus', 'overtimeComp'];
+    requireValue(types.includes(entry.type), label + ' — неизвестный вид записи');
+    checkClock(entry.start, label, !pending);
+    checkClock(entry.end, label, true);
+    for (const name of ['actualHours', 'paidHours']) {
+      if (entry[name] != null) entry[name] = numberValue(entry[name], label, 0, true);
+    }
+    requireValue(entry.comment == null || typeof entry.comment === 'string', label + ' — неверный комментарий');
+    return entry;
+  }
+
+  function validateMeal(value, key) {
+    requireValue(object(value) && ['auto', 'manual'].includes(value.mode)
+      && typeof value.hasManual === 'boolean' && (value.mode !== 'manual' || value.hasManual),
+      key + ' — неверный режим питания');
+    return {
+      mode: value.mode,
+      hasManual: value.hasManual,
+      subsidyPerMeal: numberValue(value.subsidyPerMeal, key + ' · дотация за обед'),
+      costPerMeal: numberValue(value.costPerMeal, key + ' · стоимость обеда')
+    };
+  }
+
+  function normalizeMealParams(p, target) {
+    // v6.9 Android totals use the historical field names with a marker.
+    // Older per-meal exports without the marker used prices, rather than monthly sums.
+    const nativeAndroid = p.__mealV34 === true;
+    const legacyPrices = !nativeAndroid && !own(p, 'mealSubsidyActual') && !own(p, 'mealDeductionActual');
+    const count = Math.max(0, num(p.mealCount));
+    const perMeal = num(p.mealEmployeePrice);
+    const fullPerMeal = Math.max(perMeal, num(p.mealFullPrice));
+    const subsidy = nativeAndroid ? p.mealEmployeePrice : legacyPrices
+      ? p.mealMode === 'payroll' ? round2(count * (fullPerMeal - perMeal)) : 0
+      : p.mealSubsidyActual;
+    const deduction = nativeAndroid ? p.mealFullPrice : legacyPrices
+      ? round2(count * (p.mealMode === 'payroll' ? fullPerMeal : perMeal)) : p.mealDeductionActual;
+    const tax = nativeAndroid ? p.taxActualV35 : p.taxActual ?? p.taxActualV35;
+    for (const key of ['mealEmployeePrice', 'mealFullPrice', 'mealMode', '__mealV34', 'taxActualV35',
+      'mealSubsidyActual', 'mealDeductionActual', 'taxActual']) delete p[key];
+    if (target === 'android') {
+      Object.assign(p, {mealMode: 'payroll', __mealV34: true,
+        mealEmployeePrice: num(subsidy), mealFullPrice: num(deduction), taxActualV35: num(tax)});
+    } else {
+      Object.assign(p, {mealSubsidyActual: num(subsidy), mealDeductionActual: num(deduction), taxActual: num(tax)});
+    }
+    return p;
+  }
+
+  function validateMonth(month, key) {
+    requireValue(object(month) && object(month.params), key + ' — отсутствуют параметры месяца');
+    const p = month.params;
+    const nonnegative = new Set(['baseHours', 'weekendHours', 'nightHoursActual', 'nightHoursPerShift',
+      'nightShifts', 'overtimeHours', 'mealCount', 'mealEmployeePrice', 'mealFullPrice', 'mealSubsidyActual',
+      'mealDeductionActual', 'taxActual', 'taxActualV35', 'hourlyRate', 'advance', 'serviceYears',
+      'compEarnPerShift', 'extraHours', 'vacationPayNet']);
+    for (const name of new Set([...numericIds, ...nonnegative])) {
+      if (p[name] != null) p[name] = numberValue(p[name], key + ' · ' + name,
+        nonnegative.has(name) ? 0 : -1e10, true);
+    }
+    for (const name of ['payrollHours', 'nightAutoV45', '__mealV34']) {
+      if (p[name] != null) requireValue(typeof p[name] === 'boolean', key + ' — неверный переключатель ' + name);
+    }
+    if (p.grade != null) requireValue(typeof p.grade === 'string' && p.grade.length <= 40, key + ' — неверный разряд');
+    if (p.mealMode != null) requireValue(['simple', 'payroll'].includes(p.mealMode), key + ' — неверный режим питания');
+    if (p.mealSettings != null) p.mealSettings = validateMeal(p.mealSettings, key);
+    if (p.vacationPayDate != null && p.vacationPayDate !== '') {
+      requireValue(dateKey(p.vacationPayDate), key + ' — неверная дата отпускных');
+    }
+    if (month.vacationPayment != null) {
+      requireValue(object(month.vacationPayment), key + ' — неверные отпускные');
+      month.vacationPayment.net = numberValue(month.vacationPayment.net, key + ' · отпускные', 0, true);
+      requireValue(month.vacationPayment.date == null || month.vacationPayment.date === '' || dateKey(month.vacationPayment.date),
+        key + ' — неверная дата отпускных');
+    }
+    if (month.useShiftCalendar != null) requireValue(typeof month.useShiftCalendar === 'boolean', key + ' — неверный режим графика');
+    for (const name of ['shiftCalendar', 'factScheduleSnapshot', 'vacationDates', 'factVacationSnapshot']) {
+      if (month[name] == null) continue;
+      requireValue(object(month[name]), key + ' — повреждён график');
+      for (const [date, value] of Object.entries(month[name])) {
+        const isVacation = name === 'vacationDates' || name === 'factVacationSnapshot';
+        requireValue(dateKey(date) && date.startsWith(key + '-') && (isVacation
+          ? typeof value === 'boolean'
+          : Array.isArray(value) && new Set(value).size === value.length && value.every(kind => ['night','day','short'].includes(kind))),
+        key + ' — неверная запись графика');
+      }
+    }
+    for (const name of ['entries', 'pendingWork']) {
+      if (name === 'pendingWork' && month[name] == null) continue;
+      if (month[name] == null) month[name] = [];
+      requireValue(Array.isArray(month[name]), key + ' — повреждён журнал');
+      const ids = new Set();
+      for (const entry of month[name]) {
+        validateEntry(entry, key, name === 'pendingWork');
+        requireValue(!ids.has(entry.id), key + ' — повтор идентификатора записи');
+        ids.add(entry.id);
+      }
+    }
+    return month;
+  }
+
+  function validatePresets(presets) {
+    if (presets == null) return {gradeRates: {}, servicePcts: {}};
+    requireValue(object(presets), 'Неверные тарифные пресеты');
+    for (const name of ['gradeRates', 'servicePcts']) {
+      if (presets[name] == null) presets[name] = {};
+      requireValue(object(presets[name]), 'Неверные тарифные пресеты');
+      for (const [key, value] of Object.entries(presets[name])) {
+        requireValue(/^\d+(?:\.\d+)?$/.test(key), 'Неверный ключ тарифного пресета');
+        presets[name][key] = numberValue(value, 'Тарифный пресет', 0, true);
+      }
+    }
+    return presets;
+  }
+
+  function validateBase(value) {
+    requireValue(object(value) && object(value.months), 'Отсутствует база месяцев');
+    if (value.currentMonth != null && value.currentMonth !== '') {
+      requireValue(monthKey(value.currentMonth), 'Неверный выбранный месяц');
+    }
+    for (const [key, month] of Object.entries(value.months)) {
+      requireValue(monthKey(key), 'Неверный ключ месяца');
+      validateMonth(month, key);
+    }
+    value.presets = validatePresets(value.presets);
+    return value;
+  }
+
+  function officialValue(id, value, strings = false) {
+    const {title, unit} = fields.get(id);
+    if (unit === 'text') {
+      requireValue(typeof value === 'string' && value.trim().length > 0 && value.length <= 40, title + ' — неверный разряд');
+      return value.trim();
+    }
+    const signed = ['gross', 'payNow', 'totalInHand', 'otherIncome', 'otherDeduction'].includes(id);
+    const n = numberValue(value, title, signed ? -1e10 : 0, strings);
+    if (unit === 'money') requireValue(Math.abs(n * 100 - Math.round(n * 100)) < 0.0002, title + ' — максимум две цифры после запятой');
+    return n;
+  }
+
+  function validatePayrollMonth(data) {
+    requireValue(object(data) && object(data.values), 'Отсутствуют поля расчётки');
+    for (const [id, entry] of Object.entries(data.values)) {
+      requireValue(fields.has(id) && object(entry) && ['official', 'draft'].includes(entry.source), 'Неверное поле расчётки');
+      entry.value = officialValue(id, entry.value);
+    }
+    return data;
+  }
+
+  function validatePayroll(base) {
+    requireValue(object(base) && base.version === 1 && object(base.months), 'Не поддерживается схема базы расчёток');
+    for (const [key, month] of Object.entries(base.months)) {
+      requireValue(monthKey(key), 'Неверный месяц расчётки');
+      validatePayrollMonth(month);
+    }
+    return base;
+  }
+
+  function selection(value) {
+    requireValue(object(value) && own(MODES, value.mode) && monthKey(value.month)
+      && ['actual','plan'].includes(value.calculationMode)
+      && (value.mode === 'payroll' || value.mode === value.calculationMode), 'Неверный активный режим или месяц');
+    return value;
+  }
+
+  function parseArchive(input, native = false) {
+    checkJson(input);
+    requireValue(object(input), 'Ожидается JSON-объект SalaryTracker');
+    if (input.format === FULL && input.schemaVersion === VERSION) {
+      const {bases} = input;
+      requireValue(object(bases) && own(bases, 'plan'), 'Отсутствуют базы архива');
+      validateBase(bases.actual);
+      if (bases.plan !== null) validateBase(bases.plan);
+      validatePayroll(bases.payroll);
+      const view = selection(input.selection);
+      requireValue(view.calculationMode !== 'plan' || bases.plan !== null, 'В архиве отсутствует активный План');
+      return {bases, view, replace: true};
+    }
+    if (input.format === MONTH && input.schemaVersion === VERSION) {
+      requireValue(own(MODES, input.mode) && monthKey(input.month), 'Неверный режим или месяц экспорта');
+      const validate = input.mode === 'payroll' ? validatePayrollMonth : validateMonth;
+      return {data: validate(input.data, input.month), month: input.month, target: input.mode};
+    }
+    requireValue(input.schemaVersion == null || input.schemaVersion === 1, 'Неподдерживаемая версия архива');
+    if (native && typeof input[APP_KEY] === 'string') {
+      const actual = JSON.parse(input[APP_KEY]);
+      const plan = input[PLAN] == null ? null : JSON.parse(input[PLAN]);
+      checkJson(actual);
+      checkJson(plan);
+      validateBase(actual);
+      if (plan !== null) validateBase(plan);
+      const mode = input[MODE] === 'plan' && plan ? 'plan' : 'actual';
+      const selected = (mode === 'plan' ? plan : actual).currentMonth || actual.currentMonth || browserMonth();
+      return {bases: {actual, plan}, view: {mode, calculationMode: mode, month: selected}, replace: true};
+    }
+    const mode = ['actual', 'plan'].includes(input.mode) ? input.mode : null;
+    if (input.format === MONTH) {
+      requireValue(monthKey(input.month), 'Неверный месяц экспорта');
+      return {data: validateMonth(input.data, input.month), month: input.month, target: mode};
+    }
+    requireValue(input.format === FULL || input.format == null, 'Файл другого формата');
+    const base = input.format === FULL ? input.app : input.months ? input : input.app;
+    return {base: validateBase(base), target: mode};
+  }
+
+  function rawSnapshot() {
+    return Object.fromEntries(KEYS.map(key => [key, localStorage.getItem(key)]));
+  }
+
+  function writeRaw(key, value) {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  }
+
+  function savedRaw() {
+    const saved = read(BACKUP);
+    requireValue(object(saved) && KEYS.every(key => own(saved, key)
+      && (saved[key] === null || typeof saved[key] === 'string')), 'Копия перед импортом повреждена');
+    return saved;
+  }
+
+  function rollback() {
+    if (!localStorage.getItem(PENDING)) return false;
+    const saved = savedRaw();
+    const changed = KEYS.filter(key => localStorage.getItem(key) !== saved[key]);
+    // Free space before putting back the previous values after a quota failure.
+    changed.forEach(key => localStorage.removeItem(key));
+    changed.forEach(key => writeRaw(key, saved[key]));
+    localStorage.removeItem(PENDING);
+    return true;
+  }
+
+  function transaction(writes) {
+    requireValue(!localStorage.getItem(PENDING), 'Сначала необходимо восстановить предыдущий импорт');
+    const previous = rawSnapshot();
+    // If the copy cannot be written, no database writes have started.
+    localStorage.setItem(BACKUP, JSON.stringify(previous));
+    localStorage.setItem(PENDING, '1');
     try {
-      const d = new Date(`${key}-01T12:00:00`);
-      let s = new Intl.DateTimeFormat('ru-RU', {month:'long', year:'numeric'}).format(d);
-      return s.charAt(0).toUpperCase() + s.slice(1);
-    } catch (_) { return key; }
+      for (const key of KEYS) if (own(writes, key)) writeRaw(key, writes[key]);
+      localStorage.removeItem(PENDING);
+    } catch (error) {
+      try { rollback(); }
+      catch (_) { throw new Error('Восстановление ожидает записи. Не очищай данные приложения.'); }
+      throw new Error('Импорт отменён. Исходные данные восстановлены.');
+    }
   }
 
-  function saveJson(filename, payload) {
-    const text = JSON.stringify(payload, null, 2);
-    const blob = new Blob([text], {type:'application/json;charset=utf-8'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  function payrollBase() {
+    return read(PAYROLL) ?? {version: 1, months: {}};
   }
 
-  function getCurrentKey() {
-    try { if (typeof currentMonth !== 'undefined' && currentMonth) return String(currentMonth); } catch (_) {}
-    const monthControl = Array.from(document.querySelectorAll('select,input[type="month"]')).find(el => /^\d{4}-\d{2}$/.test(el.value || ''));
-    if (monthControl) return monthControl.value;
-    return new Date().toISOString().slice(0,7);
+  function mapBase(base, target) {
+    if (!base) return null;
+    const transformed = clone(base);
+    for (const month of Object.values(transformed.months)) normalizeMealParams(month.params, target);
+    return transformed;
   }
 
-  function exportCurrentMonth() {
-    if (typeof app === 'undefined' || !app.months) return alert('Не удалось прочитать данные приложения.');
-    const key = getCurrentKey();
-    const data = app.months[key] || (typeof ensureMonth === 'function' ? ensureMonth(key) : null);
-    if (!data) return alert('Для этого месяца пока нет данных.');
-    saveJson(`SalaryTracker_${key}.json`, {
-      format: FORMAT_MONTH, schemaVersion: SCHEMA, month: key,
-      monthTitle: monthTitle(key), exportedAt: new Date().toISOString(), data: clone(data)
+  function dbFor(mode) {
+    return mode === 'payroll' ? payrollBase() : read(mode === 'plan' ? PLAN : APP_KEY);
+  }
+
+  function liveSelection() {
+    const saved = read(VIEW);
+    const underlying = localStorage.getItem(MODE) === 'plan' ? 'plan' : 'actual';
+    return saved?.mode === 'payroll' ? {mode: 'payroll', calculationMode: underlying, month: saved.month}
+      : {mode: underlying, calculationMode: underlying, month: currentMonth};
+  }
+
+  function snapshot() {
+    requireValue(!localStorage.getItem(PENDING), 'Восстановление импорта ещё не завершено');
+    return {format: FULL, schemaVersion: VERSION, exportedAt: new Date().toISOString(),
+      selection: liveSelection(),
+      bases: {actual: mapBase(dbFor('actual'), 'portable'),
+        plan: mapBase(dbFor('plan'), 'portable'), payroll: payrollBase()}};
+  }
+
+  function mergePresets(existing, incoming) {
+    return {
+      gradeRates: {...existing?.gradeRates, ...incoming.gradeRates},
+      servicePcts: {...existing?.servicePcts, ...incoming.servicePcts},
+    };
+  }
+
+  function diffMonths(mode, oldBase, nextBase, describeMissing) {
+    const old = Object.keys(oldBase?.months ?? {});
+    const incoming = nextBase?.months ?? {};
+    const replaced = old.filter(key => own(incoming, key)).sort();
+    const removed = describeMissing ? old.filter(key => !own(incoming, key)).sort() : [];
+    return [replaced.length ? MODES[mode] + ' — заменить месяцы ' + replaced.join(', ') : '',
+      removed.length ? MODES[mode] + ' — удалить отсутствующие в копии месяцы ' + removed.join(', ') : ''].filter(Boolean);
+  }
+
+  function prepareImport(parsed, target) {
+    const result = {}, changes = [];
+    const storage = {actual: APP_KEY, plan: PLAN, payroll: PAYROLL};
+    const today = browserMonth();
+    const before = liveSelection();
+    const nativeTarget = android ? 'android' : 'portable';
+    const setBase = (mode, base) => {
+      const existing = dbFor(mode);
+      changes.push(...diffMonths(mode, existing, base, parsed.replace));
+      const data = mode === 'payroll' ? base : mapBase(base, nativeTarget);
+      result[storage[mode]] = data === null ? null : JSON.stringify(data);
+    };
+    if (parsed.bases) {
+      for (const mode of Object.keys(storage)) if (own(parsed.bases, mode)) setBase(mode, parsed.bases[mode]);
+    } else {
+      requireValue(own(storage, target), 'Выбери целевой режим');
+      const current = dbFor(target) ?? (target === 'payroll' ? {version: 1, months: {}}
+        : {version: app.version, currentMonth: today, months: {}, presets: {gradeRates: {}, servicePcts: {}}});
+      const incoming = parsed.base ?? {months: {[parsed.month]: parsed.data}};
+      changes.push(...diffMonths(target, current, incoming, false));
+      const imported = target === 'payroll' ? incoming : mapBase(incoming, nativeTarget);
+      current.months = {...current.months, ...imported.months};
+      if (incoming.presets) current.presets = mergePresets(current.presets, incoming.presets);
+      result[storage[target]] = JSON.stringify(current);
+    }
+    const view = parsed.view ?? before;
+    result[MODE] = view.calculationMode;
+    result[VIEW] = view.mode === 'payroll' ? JSON.stringify({mode: 'payroll', month: view.month}) : null;
+    if (parsed.view && view.mode !== 'payroll') {
+      const key = storage[view.calculationMode];
+      const data = JSON.parse(result[key]);
+      data.currentMonth = view.month;
+      result[key] = JSON.stringify(data);
+    }
+    const message = changes.length ? changes.join('\n') : 'Добавить данные из архива?';
+    return {result, message};
+  }
+
+  function saveFile(name, data) {
+    const text = JSON.stringify(data, null, 2);
+    if (window.AndroidBridge?.saveTextFile) {
+      window.AndroidBridge.saveTextFile(name, text);
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([text], {type:'application/json;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function prepareNative(input) {
+    return prepareImport(parseArchive(input, true), null);
+  }
+
+  window.salaryArchive = {
+    snapshot,
+    previewNative: input => prepareNative(input).message,
+    restoreNative: input => { transaction(prepareNative(input).result); return true; },
+    install,
+  };
+
+  let needsRecovery = false;
+  let installed = false;
+  try { needsRecovery = rollback(); }
+  catch (_) { needsRecovery = true; }
+  if (needsRecovery && !localStorage.getItem(PENDING)) location.reload();
+
+  function install() {
+    if (installed) return;
+    installed = true;
+    if (needsRecovery) {
+      if (localStorage.getItem(PENDING)) {
+        const message = document.createElement('p');
+        message.className = 'card';
+        message.textContent = 'Не удалось восстановить импорт. Перезапусти приложение, не очищая данные.';
+        document.querySelector('.wrap').replaceChildren(message);
+      }
+      return;
+    }
+    installMeals();
+    installViews();
+  }
+
+  function installMeals() {
+    const [subsidyId, deductionId] = mealFields;
+    const count = el('mealCount'), subsidy = el(subsidyId), deduction = el(deductionId);
+    const panel = document.createElement('details');
+    panel.id = 'mealSettingsPanel';
+    panel.className = 'card';
+    panel.style.gridColumn = '1 / -1';
+    panel.innerHTML = `<summary>Питание <span id="mealSettingsSummary"></span></summary>
+      <div class="fields">
+        <label><span>Дотация за обед, ₽</span><input id="mealSubsidyPerMeal" inputmode="decimal"></label>
+        <label><span>Полная стоимость обеда, ₽</span><input id="mealCostPerMeal" inputmode="decimal"></label>
+      </div>
+      <label id="mealManualLabel"><input id="mealManual" type="checkbox"> Ввести суммы вручную по расчётке</label>
+      <div id="mealMonthly" class="fields"></div>
+      <p class="small" id="mealOwnPart"></p>
+      <p class="small" id="mealValueWarning" role="status"></p>`;
+    count.closest('label').before(panel);
+    panel.querySelector('.fields').prepend(count.closest('label'));
+    panel.querySelector('#mealMonthly').append(subsidy.closest('label'), deduction.closest('label'));
+    const manual = el('mealManual'), price = el('mealCostPerMeal'), aid = el('mealSubsidyPerMeal');
+    const parseAmount = value => round2(Math.max(0, Math.min(1e8, num(value))));
+    const portions = value => Math.max(0, Math.min(1e6, Math.floor(num(value))));
+    const decimal = value => String(value).replace('.', ',');
+    const settings = p => p.mealSettings ?? standardMeal;
+    const monthly = p => {
+      const plan = settings(p);
+      const n = portions(p.mealCount);
+      return plan.mode === 'auto' ? [round2(n * plan.subsidyPerMeal), round2(n * plan.costPerMeal)]
+        : [num(p[subsidyId]), num(p[deductionId])];
+    };
+    const previousCalculate = calculate;
+    calculate = function(params, overrides = {}) {
+      const p = {...params, ...overrides};
+      if (!p.mealSettings) return previousCalculate(p);
+      const [calculatedSubsidy, calculatedDeduction] = monthly(p);
+      return previousCalculate({...p, [subsidyId]: calculatedSubsidy, [deductionId]: calculatedDeduction});
+    };
+    const previousMakeMonth = makeMonth;
+    makeMonth = function(fromParams) {
+      const month = previousMakeMonth(fromParams);
+      if (fromParams) {
+        month.params.mealSettings = {...settings(fromParams)};
+        for (const id of ['mealCount', subsidyId, deductionId]) month.params[id] = num(fromParams[id]);
+      }
+      return month;
+    };
+    const previousEnsureMonth = ensureMonth;
+    ensureMonth = function(key) {
+      const existing = app.months[key];
+      const month = previousEnsureMonth(key);
+      if (!existing) {
+        const previous = Object.keys(app.months).filter(candidate => candidate < key).sort().at(-1);
+        const prices = settings(app.months[previous]?.params ?? {});
+        month.params.mealSettings = {...prices, mode: 'auto', hasManual: false};
+        for (const id of ['mealCount', subsidyId, deductionId]) month.params[id] = 0;
+      }
+      return month;
+    };
+    const previousRead = readParams;
+    readParams = function() {
+      const p = previousRead();
+      const saved = app.months[currentMonth]?.params ?? {};
+      p.mealCount = portions(count.value);
+      p[subsidyId] = manual.checked ? parseAmount(subsidy.value) : num(saved[subsidyId]);
+      p[deductionId] = manual.checked ? parseAmount(deduction.value) : num(saved[deductionId]);
+      p.mealSettings = {
+        mode: manual.checked ? 'manual' : 'auto',
+        hasManual: manual.checked || settings(saved).hasManual,
+        subsidyPerMeal: parseAmount(aid.value),
+        costPerMeal: parseAmount(price.value)
+      };
+      return p;
+    };
+    const paintMeals = (p, report) => {
+      const {mode} = settings(p);
+      const [aidTotal, priceTotal] = report ? [report.mealSubsidy, report.mealDeduction] : monthly(p);
+      if (mode === 'auto') {
+        subsidy.value = decimal(aidTotal);
+        deduction.value = decimal(priceTotal);
+      }
+      subsidy.readOnly = deduction.readOnly = mode === 'auto';
+      el('mealSettingsSummary').textContent = '· ' + (mode === 'auto' ? 'автоматически' : 'вручную');
+      const ownPart = round2(priceTotal - aidTotal);
+      el('mealOwnPart').textContent = 'Собственная часть до НДФЛ · ' + money(ownPart);
+      el('mealValueWarning').textContent = ownPart < 0
+        ? 'Удержание меньше дотации. В расчёте используются обе суммы как введены.' : '';
+      const n = portions(p.mealCount);
+      if (el('mealAvgFull')) el('mealAvgFull').textContent = n + ' / ' + money(n ? priceTotal / n : 0);
+      if (el('mealAvgOwn')) el('mealAvgOwn').textContent = money(n ? ownPart / n : 0);
+    };
+    const previousWrite = writeParams;
+    writeParams = function(p) {
+      previousWrite(p);
+      const config = settings(p);
+      manual.checked = config.mode === 'manual';
+      aid.value = decimal(config.subsidyPerMeal);
+      price.value = decimal(config.costPerMeal);
+      paintMeals(p);
+    };
+    const previousPrint = renderPrint;
+    renderPrint = function(params, entries, effective, result) {
+      previousPrint(params, entries, effective, result);
+      paintMeals(params, result);
+    };
+    for (const input of [price, aid]) input.addEventListener('input', () => render());
+    count.addEventListener('blur', () => { count.value = portions(count.value); });
+    manual.addEventListener('change', () => {
+      const saved = app.months[currentMonth].params;
+      if (manual.checked) {
+        const [s, d] = settings(saved).hasManual ? [saved[subsidyId], saved[deductionId]] : monthly(saved);
+        subsidy.value = decimal(num(s));
+        deduction.value = decimal(num(d));
+      }
+      render();
     });
+    writeParams(ensureMonth(currentMonth).params);
+    render();
   }
 
-  function exportFullArchive() {
-    if (typeof app === 'undefined') return alert('Не удалось прочитать данные приложения.');
-    saveJson(`SalaryTracker_FULL_${new Date().toISOString().slice(0,10)}.json`, {
-      format: FORMAT_FULL, schemaVersion: SCHEMA, exportedAt: new Date().toISOString(), app: clone(app)
-    });
+  function calculatedFields(mode, key) {
+    const base = dbFor(mode), month = base?.months[key];
+    if (!month) return {};
+    const p = effectiveParams({...defaults, ...month.params,
+      vacationPayNet: month.vacationPayment?.net ?? month.params.vacationPayNet}, month.entries ?? [], month,
+    {months: base.months, monthKey: key});
+    const result = calculate(p);
+    const fromParams = ['baseHours', 'weekendHours', 'overtimeHours', 'hourlyRate', 'grade', 'btkPct',
+      'timePremiumPct', 'shopPremiumPct', 'districtPct', 'nightPct', 'overtimeExtraPct', 'overtimeStimPct',
+      'taxPct', 'holidayBonus', 'advance'];
+    const values = Object.fromEntries(fromParams.map(id => [id, p[id]]));
+    for (const id of fields.keys()) if (own(result, id)) values[id] = result[id];
+    return values;
   }
 
-  function trySwitchWithControl(key) {
-    for (const el of Array.from(document.querySelectorAll('select,input[type="month"]'))) {
-      if (el.tagName === 'SELECT') {
-        const has = Array.from(el.options || []).some(o => o.value === key);
-        if (has) { el.value = key; el.dispatchEvent(new Event('change',{bubbles:true})); return true; }
-      } else if (el.type === 'month') {
-        el.value = key; el.dispatchEvent(new Event('change',{bubbles:true})); return true;
+  function derivedTotals(values) {
+    const get = id => values[id]?.source === 'official' ? values[id].value : undefined;
+    const earningIds = groups[2][2].map(([id]) => id);
+    const allKnown = inputs => inputs.every(value => typeof value === 'number');
+    const earned = earningIds.map(get);
+    const gross = get('gross') ?? (allKnown(earned) ? round2(earned.reduce((sum, value) => sum + value, 0)) : undefined);
+    const deductions = [get('tax'), get('advance'), get('mealDeduction'), get('otherDeduction')];
+    const due = get('payNow') ?? (gross !== undefined && allKnown(deductions)
+      ? round2(deductions.reduce((sum, value) => sum - value, gross)) : undefined);
+    const received = [due, get('advance'), get('vacationPayNet')];
+    const total = get('totalInHand') ?? (allKnown(received) ? round2(received.reduce((sum, value) => sum + value, 0)) : undefined);
+    return {gross, payNow: due, totalInHand: total};
+  }
+
+  function installViews() {
+    const controls = el('salaryModes');
+    const wrap = document.querySelector('.wrap');
+    if (!controls || el('salaryPayroll')) return;
+    const style = document.createElement('style');
+    style.textContent = `
+      #salaryModes {display:flex;flex-wrap:wrap}
+      #salaryModes button {min-height:44px;padding:8px 14px;flex:0 1 auto}
+      #salaryPayrollPanel,#monthArchiveCard {margin:14px 0}
+      #salaryPayrollPanel [hidden],#monthArchiveCard [hidden] {display:none!important}
+      #salaryPayrollPanel .body {display:grid;gap:12px}
+      #salaryPayrollPanel details,#mealSettingsPanel {padding:10px 12px}
+      #salaryPayrollPanel summary,#mealSettingsPanel summary {padding:8px 0;cursor:pointer;font-weight:650}
+      #salaryPayrollPanel .fields {margin:10px 0}
+      #salaryPayrollPanel .fields label {min-width:0}
+      #salaryPayrollPanel p {margin:6px 0}
+      #salaryPayrollPanel .actions,#monthArchiveCard .actions {display:flex;gap:8px;flex-wrap:wrap}
+      #salaryPayrollPanel button,#monthArchiveCard button {min-height:44px}
+      #salaryPayrollPanel label small {display:block}
+      #salaryCompare {width:100%;border-collapse:collapse;font-size:.94rem}
+      #salaryCompare td,#salaryCompare th {padding:8px 5px;text-align:right;overflow-wrap:anywhere;white-space:normal}
+      #salaryCompare [scope="row"] {text-align:left}
+      #salaryCompare [colspan] {text-align:left;padding-top:16px}
+      #salaryCompare .salary-status {display:block;font-size:.75rem}
+      #salaryComparePairLabel {display:none}
+      #mealManualLabel {display:flex;align-items:center;gap:6px;margin:10px 0}
+      #mealManualLabel input {width:auto}
+      #salaryImportDialog {width:min(440px,92vw);max-height:85vh;color:#f5f7ff;background:#142a40;border:1px solid #6f899e;border-radius:12px}
+      #salaryImportDialog::backdrop {background:#0009}
+      #salaryImportDialog pre {font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+      #salaryImportDialog form {display:grid;gap:12px}
+      body[data-salary-mode=payroll] .wrap > main,body[data-salary-mode=payroll] #shiftCalendar,
+      body[data-salary-mode=payroll] .month-info,
+      body[data-salary-mode=payroll] #printBtn,body[data-salary-mode=payroll] #resetMonthBtn {display:none!important}
+      @media(max-width:620px) {
+        #salaryComparePairLabel {display:block}
+        #salaryCompare,#salaryCompare thead,#salaryCompare tbody {display:block}
+        #salaryCompare thead tr,#salaryCompare tbody tr[data-field] {
+          display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px
+        }
+        #salaryCompare thead tr th:first-child,#salaryCompare.hide-plan .plan,
+        #salaryCompare.hide-fact .actual,#salaryCompare.hide-payroll .payroll {display:none}
+        #salaryCompare tbody tr[data-field] {padding:8px 0;border-bottom:1px solid rgba(145,166,189,.2)}
+        #salaryCompare [scope="row"] {grid-column:1/-1}
+        #salaryCompare td,#salaryCompare th {text-align:left;padding:4px 0}
+        #salaryCompare .salary-status {hyphens:auto}
+      }
+      @media(max-width:360px) {
+        #salaryPayrollPanel .fields {grid-template-columns:minmax(0,1fr)}
+      }
+    `;
+    document.head.append(style);
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.id = 'salaryPayroll';
+    toggle.textContent = MODES.payroll;
+    controls.insertBefore(toggle, el('salaryModeHint'));
+    const sheet = document.createElement('section');
+    sheet.id = 'salaryPayrollPanel';
+    sheet.className = 'card';
+    sheet.hidden = true;
+    sheet.innerHTML = `<div class="card-head"><h2>Расчётка</h2></div>
+      <div class="body">
+        <p id="salaryPayrollStatus" role="status"></p>
+        <div class="actions">
+          <button type="button" class="primary" id="salaryPayrollCreate">Создать пустую расчётку</button>
+          <button type="button" class="ghost" id="salaryPayrollCopy">Заполнить из Факта</button>
+          <button type="button" class="ghost" id="salaryPayrollConfirm">Подтвердить предварительные суммы</button>
+        </div>
+        <div id="salaryOfficialFields"></div>
+        <details id="salaryCompareSection"><summary>Сверка начислений</summary>
+          <label id="salaryComparePairLabel"><span>Сравнить</span><select id="salaryComparePair">
+            <option value="hide-plan">Расчётка и Факт</option>
+            <option value="hide-fact">Расчётка и План</option>
+            <option value="hide-payroll">План и Факт</option>
+          </select></label>
+          <p id="salaryDifferenceDirection">Разница · Расчётка − Факт</p>
+          <table id="salaryCompare"><thead><tr><th>Показатель</th><th class="plan">План</th>
+            <th class="actual">Факт</th><th class="payroll">Расчётка</th><th>Разница</th></tr></thead><tbody></tbody></table>
+        </details>
+      </div>`;
+    wrap.querySelector('main').before(sheet);
+    const archive = document.createElement('section');
+    archive.id = 'monthArchiveCard';
+    archive.className = 'card';
+    archive.innerHTML = `<div class="card-head"><h2>Архив и резервные копии</h2></div>
+      <div class="body">
+        <p id="salaryArchiveSelection" class="small"></p>
+        <div class="actions">
+          <button type="button" class="ghost" id="monthArchiveSave">Экспорт этого месяца</button>
+          <button type="button" class="ghost" id="monthArchiveSaveAll">Экспорт всех трёх баз</button>
+          <button type="button" class="ghost" id="monthArchiveOpen">Импорт JSON</button>
+          <button type="button" class="ghost" id="salaryRestoreImportBackup">Копия до импорта</button>
+        </div>
+        <label>Сохранённые месяцы <select id="salarySavedMonths"></select></label>
+        <input id="monthArchiveFileInput" type="file" accept="application/json,.json" hidden>
+      </div>`;
+    (wrap.querySelector('.footer') ?? sheet).before(archive);
+    const dialog = document.createElement('dialog');
+    dialog.id = 'salaryImportDialog';
+    dialog.innerHTML = `<form>
+      <h2>Импорт архива</h2>
+      <label id="salaryLegacyTarget">Сохранить старый архив в режиме
+        <select id="salaryImportTarget"><option value="">Выбери режим</option><option value="actual">Факт</option>
+          <option value="plan">План</option></select>
+      </label>
+      <pre id="salaryImportPreview"></pre>
+      <div class="actions"><button type="button" id="salaryImportCancel">Отмена</button>
+        <button type="submit" class="primary" id="salaryImportApply">Импортировать</button></div>
+    </form>`;
+    wrap.append(dialog);
+
+    const picker = el('monthPicker');
+    const status = el('salaryPayrollStatus');
+    let view = false, sheetKey = null;
+    let pendingImport = null, previewState = null;
+    const inputs = new Map(), sheetDerived = new Map(), badges = new Map();
+    const official = key => payrollBase().months[key];
+    for (const [title, , rows] of groups) {
+      const section = document.createElement('details');
+      section.innerHTML = '<summary></summary><div class="fields"></div>';
+      section.firstChild.textContent = title;
+      const form = section.lastChild;
+      for (const [id] of rows) {
+        const field = fields.get(id);
+        const label = document.createElement('label');
+        const name = document.createElement('span');
+        name.textContent = field.title + (field.unit === 'text' ? '' : field.unit === 'money' ? ', ₽' : ', ' + (field.unit === 'h' ? 'ч' : '%'));
+        const input = document.createElement('input');
+        input.id = 'official-' + id;
+        input.inputMode = field.unit === 'text' ? 'text' : 'decimal';
+        input.autocomplete = 'off';
+        const badge = document.createElement('small');
+        badge.id = input.id + '-state';
+        input.setAttribute('aria-describedby', badge.id);
+        label.append(name, input, badge);
+        if (['gross', 'payNow', 'totalInHand'].includes(id)) {
+          const note = document.createElement('small');
+          sheetDerived.set(id, note);
+          label.append(note);
+        }
+        input.addEventListener('change', () => saveField(id, input));
+        inputs.set(id, input);
+        badges.set(id, badge);
+        form.append(label);
+      }
+      el('salaryOfficialFields').append(section);
+    }
+
+    function savePayroll(base) {
+      localStorage.setItem(PAYROLL, JSON.stringify(base));
+      paintSheet();
+      paintArchive();
+    }
+
+    function saveField(id, input) {
+      const db = payrollBase();
+      const month = db.months[sheetKey];
+      if (!month) return;
+      try {
+        const value = input.value.trim();
+        if (value) month.values[id] = {value: officialValue(id, value, true), source: 'official'};
+        else delete month.values[id];
+        savePayroll(db);
+      } catch (error) {
+        paintSheet();
+        status.textContent = error.message || 'Не удалось сохранить поле';
       }
     }
-    return false;
-  }
 
-  function openMonth(key) {
-    if (typeof app === 'undefined' || !app.months || !app.months[key]) return;
-    let switched = false;
-    try { switched = trySwitchWithControl(key); } catch (_) {}
-    if (!switched) {
-      try { currentMonth = key; } catch (_) {}
-      try { if (typeof writeParams === 'function') writeParams(app.months[key].params); } catch (_) {}
-      try { if (typeof render === 'function') render(); } catch (_) {}
+    function compareRow(id, a, b, row, derived, pair) {
+      const {title, unit} = fields.get(id);
+      const tr = document.createElement('tr');
+      tr.dataset.field = id;
+      const th = document.createElement('th');
+      th.scope = 'row';
+      th.textContent = title;
+      tr.append(th);
+      for (const [mode, value] of [['plan', a], ['actual', b], ['payroll', row?.value ?? derived]]) {
+        const cell = document.createElement('td');
+        cell.className = mode;
+        cell.textContent = display(value, unit);
+        if (mode === 'payroll' && (row?.source === 'draft' || (row == null && derived !== undefined))) {
+          cell.textContent += row ? ' · предварительно' : ' · расчётный';
+        }
+        tr.append(cell);
+      }
+      const cell = document.createElement('td');
+      cell.className = 'difference';
+      const referenceIsPlan = pair !== 'hide-plan';
+      const reference = referenceIsPlan ? a : b;
+      const compareFact = pair === 'hide-payroll';
+      const compared = compareFact ? b : row?.value;
+      let state = compareFact ? 'Нет данных Факта' : 'Нет официальных данных';
+      if (!compareFact && row?.source === 'draft') state = 'Предварительное значение';
+      if (compared !== undefined && (compareFact || row?.source === 'official')) {
+        if (reference === undefined) state = referenceIsPlan ? 'Нет данных Плана' : 'Нет данных Факта';
+        else {
+          const equal = unit === 'text' ? compared === reference : unit === 'money'
+            ? round2(compared - reference) === 0 : Math.abs(compared - reference) < 1e-8;
+          state = equal ? 'Совпадает' : 'Расхождение';
+          cell.textContent = unit === 'text' ? '—' :
+            display(unit === 'money' ? round2(compared - reference) : compared - reference, unit);
+        }
+      }
+      const description = document.createElement('span');
+      description.className = 'salary-status';
+      description.textContent = state;
+      cell.append(description);
+      tr.append(cell);
+      return tr;
     }
-    setTimeout(() => {
-      try { if (typeof writeParams === 'function') writeParams(app.months[key].params); } catch (_) {}
-      try { if (typeof render === 'function') render(); } catch (_) {}
-      refreshArchiveList(); window.scrollTo({top:0,behavior:'smooth'});
-    }, 80);
-  }
 
-  function importMonth(month) {
-    const result = clone(month);
-    const p = result.params;
-    if (p?.__mealV34 === true) {
-      p.mealSubsidyActual = p.mealEmployeePrice ?? 0;
-      p.mealDeductionActual = p.mealFullPrice ?? 0;
-      p.taxActual = p.taxActualV35 ?? 0;
-      delete p.__mealV34;
-      delete p.mealMode;
-      delete p.mealEmployeePrice;
-      delete p.mealFullPrice;
-      delete p.taxActualV35;
-    } else if (p) {
-      result.params = normalizeParams(p);
-    }
-    return result;
-  }
-
-  function mergeFullArchive(incoming) {
-    app.months = app.months || {};
-    for (const [key, month] of Object.entries(incoming.months || {})) {
-      if (/^\d{4}-\d{2}$/.test(key) && month?.params && Array.isArray(month.entries)) {
-        app.months[key] = importMonth(month);
+    const narrowComparison = window.matchMedia('(max-width:620px)');
+    function paintComparison(values, derived) {
+      const plan = calculatedFields('plan', sheetKey);
+      const fact = calculatedFields('actual', sheetKey);
+      const table = el('salaryCompare');
+      const pair = narrowComparison.matches ? el('salaryComparePair').value : 'hide-plan';
+      table.className = pair;
+      el('salaryDifferenceDirection').textContent = 'Разница · ' + ({
+        'hide-plan': 'Расчётка − Факт', 'hide-fact': 'Расчётка − План', 'hide-payroll': 'Факт − План'
+      })[pair];
+      const body = table.tBodies[0];
+      body.replaceChildren();
+      for (const [title, , rows] of groups) {
+        const head = body.insertRow().insertCell();
+        head.colSpan = 5;
+        head.textContent = title;
+        for (const [id] of rows) body.append(compareRow(id, plan[id], fact[id], values[id], derived[id], pair));
       }
     }
-    app.presets = app.presets || {};
-    if (incoming.presets) {
-      app.presets.gradeRates = Object.assign({}, app.presets.gradeRates || {}, incoming.presets.gradeRates || {});
-      app.presets.servicePcts = Object.assign({}, app.presets.servicePcts || {}, incoming.presets.servicePcts || {});
+
+    function paintSheet() {
+      const month = official(sheetKey), values = month?.values ?? {};
+      const derived = derivedTotals(values);
+      const drafts = Object.values(values).filter(row => row.source === 'draft').length;
+      status.textContent = !month ? 'За этот месяц расчётка ещё не создана.'
+        : drafts ? 'Предварительных полей · ' + drafts : 'Месяц открыт для ввода.';
+      el('salaryPayrollCreate').hidden = !!month;
+      el('salaryPayrollConfirm').hidden = drafts === 0;
+      el('salaryOfficialFields').hidden = !month;
+      for (const [id, input] of inputs) {
+        const record = values[id];
+        input.value = record ? String(record.value).replace('.', ',') : '';
+        badges.get(id).textContent = record?.source === 'draft' ? 'Предварительно'
+          : record?.source === 'official' ? 'Официальное значение' : '';
+        if (sheetDerived.has(id)) sheetDerived.get(id).textContent = !record && derived[id] !== undefined
+          ? 'Расчётный · ' + display(derived[id], 'money') : '';
+      }
+      if (el('salaryCompareSection').open) paintComparison(values, derived);
     }
-  }
 
-  function importPayload(payload) {
-    if (typeof app === 'undefined') throw new Error('Приложение ещё не готово');
-    if (payload && payload.format === FORMAT_MONTH && /^\d{4}-\d{2}$/.test(payload.month || '') && payload.data) {
-      const key = payload.month;
-      if (app.months && app.months[key] && !confirm(`${monthTitle(key)} уже есть. Заменить его данными из JSON?`)) return;
-      app.months = app.months || {}; app.months[key] = importMonth(payload.data);
-      if (typeof saveApp === 'function') saveApp();
-      refreshArchiveList(); openMonth(key);
-      alert(`${monthTitle(key)} импортирован. Его можно редактировать как обычный месяц.`); return;
+    function paintArchive() {
+      const active = liveSelection();
+      el('salaryArchiveSelection').textContent = MODES[active.mode] + ' · ' + active.month;
+      el('monthArchiveSave').disabled = !dbFor(active.mode)?.months[active.month];
+      el('salaryRestoreImportBackup').hidden = !localStorage.getItem(BACKUP);
+      const saved = el('salarySavedMonths');
+      saved.replaceChildren(new Option('Открыть месяц…', ''));
+      for (const key of Object.keys(dbFor(active.mode)?.months ?? {}).sort().reverse()) saved.add(new Option(key, key));
     }
-    const full = payload && payload.format === FORMAT_FULL ? payload.app : (payload && payload.months ? payload : (payload && payload.app && payload.app.months ? payload.app : null));
-    if (full && full.months) {
-      if (!confirm('Импортировать месяцы из общего JSON-архива? Существующие месяцы с теми же именами будут заменены.')) return;
-      mergeFullArchive(full); if (typeof saveApp === 'function') saveApp(); refreshArchiveList();
-      const keys = Object.keys(full.months).sort(); if (keys.length) openMonth(keys[keys.length-1]);
-      alert(`Импортировано месяцев: ${keys.length}.`); return;
+
+    function setSheetMonth(key) {
+      if (!monthKey(key)) return;
+      try {
+        localStorage.setItem(VIEW, JSON.stringify({mode: 'payroll', month: key}));
+        sheetKey = key;
+        picker.value = key;
+        paintSheet();
+        paintArchive();
+      } catch (error) {
+        picker.value = sheetKey || currentMonth;
+        status.textContent = error.message || 'Не удалось выбрать месяц';
+      }
     }
-    throw new Error('Это не JSON-архив SalaryTracker');
-  }
 
-  function refreshArchiveList() {
-    const list = document.getElementById('monthArchiveList');
-    if (!list || typeof app === 'undefined') return;
-    const keys = Object.keys(app.months || {}).sort().reverse();
-    if (!keys.length) { list.innerHTML='<div class="ma-empty">Сохранённых месяцев пока нет.</div>'; return; }
-    const active = getCurrentKey();
-    list.innerHTML = keys.map(key => `<button type="button" class="ma-month ${key===active?'active':''}" data-month="${esc(key)}"><span>${esc(monthTitle(key))}</span><small>${esc(key)}</small></button>`).join('');
-    list.querySelectorAll('[data-month]').forEach(btn => btn.addEventListener('click',()=>openMonth(btn.dataset.month)));
-  }
+    function openSheet(key) {
+      if (!view) saveCurrentParams();
+      setSheetMonth(key);
+      if (read(VIEW)?.mode !== 'payroll') return;
+      view = true;
+      sheet.hidden = false;
+      document.body.dataset.salaryMode = 'payroll';
+      toggle.setAttribute('aria-pressed', 'true');
+      el('salaryActual').setAttribute('aria-pressed', 'false');
+      el('salaryPlan').setAttribute('aria-pressed', 'false');
+      el('salaryModeHint').textContent = 'Официальные значения работодателя';
+    }
 
-  function installUi() {
-    if (document.getElementById('monthArchiveCard')) return;
-    const style=document.createElement('style');
-    style.textContent=`#monthArchiveCard{margin:18px 0;padding:18px;border:1px solid rgba(116,163,215,.28);border-radius:18px;background:rgba(15,37,61,.72);box-sizing:border-box;max-width:100%}#monthArchiveCard h2{margin:0 0 6px;font-size:24px}#monthArchiveCard .ma-hint{color:#9fb0c6;line-height:1.45;margin-bottom:14px}.ma-actions{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}.ma-actions button,.ma-month{border:1px solid #315578;background:#0b2035;color:#eef6ff;border-radius:12px;padding:11px 13px;font:inherit;cursor:pointer}.ma-actions button{flex:1 1 180px}.ma-actions button.primary{border-color:#2b8c8b;background:#123d4b;color:#dffff9}#monthArchiveList{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}.ma-month{text-align:left;display:flex;flex-direction:column;gap:2px}.ma-month.active{border-color:#55dec9;background:#123a47}.ma-month small,.ma-empty{color:#91a6bd}@media(max-width:520px){#monthArchiveCard{padding:14px 12px}.ma-actions{display:grid;grid-template-columns:1fr}.ma-actions button{width:100%}#monthArchiveList{grid-template-columns:1fr 1fr}}@media(max-width:360px){#monthArchiveList{grid-template-columns:1fr}}`;
-    document.head.appendChild(style);
-    const card=document.createElement('section'); card.id='monthArchiveCard';
-    card.innerHTML='<h2>🗂 Архив месяцев</h2><div class="ma-hint">Каждый месяц хранится отдельно и остаётся редактируемым. JSON можно сохранить в файл, отправить в Telegram и потом открыть обратно в Android или PWA.</div><div class="ma-actions"><button type="button" class="primary" id="monthArchiveSave">💾 Сохранить текущий месяц JSON</button><button type="button" id="monthArchiveOpen">📂 Импортировать JSON</button><button type="button" id="monthArchiveSaveAll">🧰 Сохранить всю базу JSON</button></div><input id="monthArchiveFileInput" type="file" accept="application/json,.json" hidden><div id="monthArchiveList"></div>';
-    const footer=document.querySelector('.footer'); if(footer&&footer.parentNode) footer.parentNode.insertBefore(card,footer); else document.body.appendChild(card);
-    card.querySelector('#monthArchiveSave').addEventListener('click',exportCurrentMonth);
-    card.querySelector('#monthArchiveOpen').addEventListener('click',()=>card.querySelector('#monthArchiveFileInput').click());
-    card.querySelector('#monthArchiveSaveAll').addEventListener('click',exportFullArchive);
-    card.querySelector('#monthArchiveFileInput').addEventListener('change',async e=>{const file=e.target.files&&e.target.files[0];e.target.value='';if(!file)return;try{importPayload(JSON.parse(await file.text()));}catch(err){alert(`Не удалось импортировать JSON: ${err&&err.message?err.message:err}`);}});
-    refreshArchiveList(); document.addEventListener('change',()=>setTimeout(refreshArchiveList,100),true);
-  }
+    toggle.onclick = () => openSheet(view ? sheetKey : currentMonth);
+    toggle.setAttribute('aria-pressed', 'false');
+    for (const [mode, button] of [['actual', el('salaryActual')], ['plan', el('salaryPlan')]]) {
+      const previous = button.onclick;
+      button.onclick = event => {
+        if (!view) {
+          previous.call(button, event);
+          paintArchive();
+          return;
+        }
+        // Open the calculation database before discarding the official view.
+        if (!window.salarySwitchBase(mode)) return;
+        localStorage.removeItem(VIEW);
+        view = false;
+        sheet.hidden = true;
+        toggle.setAttribute('aria-pressed', 'false');
+        window.salaryPaintMode();
+        picker.value = sheetKey;
+        switchMonth(sheetKey);
+        paintArchive();
+      };
+    }
 
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>setTimeout(installUi,50)); else setTimeout(installUi,50);
+    picker.addEventListener('change', event => {
+      if (!view) return;
+      event.stopImmediatePropagation();
+      setSheetMonth(picker.value);
+    }, true);
+    picker.addEventListener('change', paintArchive);
+    el('salarySavedMonths').onchange = event => {
+      const key = event.target.value;
+      if (view) setSheetMonth(key);
+      else if (monthKey(key)) { picker.value = key; switchMonth(key); paintArchive(); }
+    };
+    el('salaryPayrollCreate').onclick = () => {
+      try {
+        const db = payrollBase();
+        if (!db.months[sheetKey]) db.months[sheetKey] = {values: {}};
+        savePayroll(db);
+        el('salaryOfficialFields').querySelector('details').open = true;
+      } catch (error) { status.textContent = error.message; }
+    };
+    el('salaryPayrollCopy').onclick = () => {
+      try {
+        const fact = calculatedFields('actual', sheetKey);
+        const applicable = Object.entries(fact).filter(([id, value]) => value != null
+          && (typeof value !== 'number' || fields.get(id).unit === 'money' || value >= 0));
+        if (!applicable.length) { status.textContent = 'За этот месяц нет данных Факта.'; return; }
+        const db = payrollBase(), month = db.months[sheetKey] ?? {values: {}};
+        if (applicable.some(([id]) => own(month.values, id))
+          && !confirm('Заменить заполненные поля, которые есть в Факте? Скопированные значения станут предварительными.')) return;
+        for (const [id, value] of applicable) {
+          const retained = fields.get(id).unit === 'money' ? round2(value) : value;
+          month.values[id] = {value: officialValue(id, retained), source: 'draft'};
+        }
+        db.months[sheetKey] = month;
+        savePayroll(db);
+      } catch (error) { status.textContent = error.message; }
+    };
+    el('salaryPayrollConfirm').onclick = () => {
+      if (!confirm('Подтвердить все предварительные значения как сверенные с расчётным листком?')) return;
+      try {
+        const db = payrollBase();
+        for (const record of Object.values(db.months[sheetKey].values)) record.source = 'official';
+        savePayroll(db);
+      } catch (error) { status.textContent = error.message; }
+    };
+    el('salaryCompareSection').ontoggle = () => { if (view) paintSheet(); };
+    el('salaryComparePair').onchange = () => { if (view) paintSheet(); };
+    narrowComparison.addEventListener('change', () => { if (view) paintSheet(); });
+
+    const exportAll = () => {
+      if (!view) saveCurrentParams();
+      saveFile('SalaryTracker-full-v2.json', snapshot());
+    };
+    const exportMonth = () => {
+      if (!view) saveCurrentParams();
+      const {mode, month} = liveSelection();
+      let data = dbFor(mode)?.months[month];
+      if (!data) return;
+      if (mode !== 'payroll') {
+        data = clone(data);
+        normalizeMealParams(data.params, 'portable');
+      }
+      saveFile('SalaryTracker-' + mode + '-' + month + '.json', {format: MONTH, schemaVersion: VERSION,
+        mode, month, data, exportedAt: new Date().toISOString()});
+    };
+    const importButton = () => el('monthArchiveFileInput').click();
+    // Route the original toolbar and file input through the validated importer.
+    for (const [id, fn] of [['exportBtn', exportAll], ['importBtn', importButton]]) {
+      el(id).addEventListener('click', event => { event.stopImmediatePropagation(); fn(); }, true);
+    }
+    const startImport = async event => {
+      event.stopImmediatePropagation();
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (!file) return;
+      try {
+        requireValue(file.size <= MAX_FILE_BYTES, 'Архив слишком большой');
+        pendingImport = parseArchive(JSON.parse(await file.text()));
+        el('salaryLegacyTarget').hidden = Boolean(pendingImport.target || pendingImport.bases);
+        el('salaryImportTarget').value = '';
+        updatePreview();
+        dialog.showModal();
+      } catch (error) {
+        alert('Импорт отклонён. ' + error.message);
+      }
+    };
+    for (const id of ['monthArchiveFileInput','importFile']) el(id).addEventListener('change', startImport, true);
+    function updatePreview() {
+      const target = pendingImport.target || el('salaryImportTarget').value;
+      const allowed = Boolean(target || pendingImport.bases);
+      el('salaryImportApply').disabled = !allowed;
+      previewState = allowed ? JSON.stringify(rawSnapshot()) : null;
+      el('salaryImportPreview').textContent = allowed ? prepareImport(pendingImport, target).message
+        : 'Выбери, в какой режим сохранить архив старого формата.';
+    }
+    el('salaryImportTarget').onchange = updatePreview;
+    el('salaryImportCancel').onclick = () => dialog.close();
+    dialog.querySelector('form').onsubmit = event => {
+      event.preventDefault();
+      try {
+        const {result, message} = prepareImport(pendingImport, pendingImport.target || el('salaryImportTarget').value);
+        requireValue(message === el('salaryImportPreview').textContent
+          && JSON.stringify(rawSnapshot()) === previewState, 'Данные изменились. Проверь обновлённый список.');
+        transaction(result);
+        dialog.close();
+        location.reload();
+      } catch (error) {
+        updatePreview();
+        alert(error.message);
+      }
+    };
+    el('monthArchiveSave').onclick = exportMonth;
+    el('monthArchiveOpen').onclick = importButton;
+    el('monthArchiveSaveAll').onclick = exportAll;
+    el('salaryRestoreImportBackup').onclick = () => {
+      if (!confirm('Восстановить все режимы из копии перед импортом? Текущее состояние станет новой резервной копией.')) return;
+      try { transaction(savedRaw()); location.reload(); }
+      catch (error) { alert(error.message); }
+    };
+
+    const savedView = read(VIEW);
+    if (savedView?.mode === 'payroll' && monthKey(savedView.month)) openSheet(savedView.month);
+    paintArchive();
+  }
 })();
