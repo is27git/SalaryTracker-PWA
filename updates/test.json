@@ -1,8 +1,8 @@
 {
-  "versionCode": 73,
-  "versionName": "7.0 RC2",
-  "file": "SalaryTracker_7.0.0.2.apk",
-  "sha256": "ab1252bd6b8955739b61f431a7574773c6a7237c9a7c1c7126b3b2477ebfe068",
-  "size": 98786,
-  "notes": "SalaryTracker 7.0 RC2"
+  "versionCode": 74,
+  "versionName": "7.0 RC3",
+  "file": "SalaryTracker_7.0.0.3.apk",
+  "sha256": "e82b2a29d21c216397e655eab9efa32d16252879b233129ca0e4ba2a92ed7b2e",
+  "size": 105902,
+  "notes": "SalaryTracker 7.0 RC3"
 }
