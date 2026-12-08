@@ -1,3 +1,8 @@
+// One installation per document, including all independent legacy closures.
+window.salaryModules ??= Object.create(null);
+if (!window.salaryModules.redesign && !window.salaryModules.failed) {
+  window.salaryModules.redesign = 'loading';
+  try {
 (() => {
   if (window.salaryRedesign || !window.salaryArchive?.readView || !el('salaryModes') || !el('shiftCalendar')) return;
 
@@ -887,3 +892,15 @@
   sheetRoot.classList.add('st-official-panel');
   navigateView();
 })();
+
+    if (!window.salaryRedesign) throw new Error('Incomplete startup');
+    window.salaryModules.redesign = 'ready';
+  } catch (error) {
+    window.salaryModules.failed = 'redesign';
+    const retry = document.createElement('button');
+    retry.textContent = 'Ошибка загрузки. Открыть заново';
+    retry.onclick = () => location.reload();
+    document.body.replaceChildren(retry);
+    throw error;
+  }
+}

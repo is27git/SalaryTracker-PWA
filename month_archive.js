@@ -1,3 +1,8 @@
+// One installation per document, including all independent legacy closures.
+window.salaryModules ??= Object.create(null);
+if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
+  window.salaryModules.month_archive = 'loading';
+  try {
 (() => {
   if (window.salaryArchive) return;
 
@@ -1116,3 +1121,14 @@
     paintArchive();
   }
 })();
+
+    window.salaryModules.month_archive = 'ready';
+  } catch (error) {
+    window.salaryModules.failed = 'month_archive';
+    const retry = document.createElement('button');
+    retry.textContent = 'Ошибка загрузки. Открыть заново';
+    retry.onclick = () => location.reload();
+    document.body.replaceChildren(retry);
+    throw error;
+  }
+}

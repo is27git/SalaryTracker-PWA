@@ -1,3 +1,8 @@
+// One installation per document, including all independent legacy closures.
+window.salaryModules ??= Object.create(null);
+if (!window.salaryModules.tariff_patch && !window.salaryModules.failed) {
+  window.salaryModules.tariff_patch = 'loading';
+  try {
 (() => {
   try {
     if (typeof app === 'undefined') return;
@@ -52,3 +57,14 @@
     console.error('PWA v4.4 migration', e);
   }
 })();
+
+    window.salaryModules.tariff_patch = 'ready';
+  } catch (error) {
+    window.salaryModules.failed = 'tariff_patch';
+    const retry = document.createElement('button');
+    retry.textContent = 'Ошибка загрузки. Открыть заново';
+    retry.onclick = () => location.reload();
+    document.body.replaceChildren(retry);
+    throw error;
+  }
+}

@@ -1,3 +1,8 @@
+// One installation per document, including all independent legacy closures.
+window.salaryModules ??= Object.create(null);
+if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
+  window.salaryModules.night_patch = 'loading';
+  try {
 (() => {
   if (window.__salaryNightV46) return;
   window.__salaryNightV46 = true;
@@ -216,6 +221,9 @@
     const impact = journalImpact(params, entries, []);
     const output = el('journalNetImpact');
     output.textContent = (impact >= 0 ? '+' : '') + money(impact);
+    if (impact === 0 && entries.length && params.payrollHours) {
+      output.append(' · Выходные и сверхурочные заданы вручную. Записи не меняют эти часы.');
+    }
     output.className = impact >= 0 ? 'positive' : 'danger';
   };
 
@@ -1258,3 +1266,14 @@
 })();
 
 window.salaryArchive?.install();
+
+    window.salaryModules.night_patch = 'ready';
+  } catch (error) {
+    window.salaryModules.failed = 'night_patch';
+    const retry = document.createElement('button');
+    retry.textContent = 'Ошибка загрузки. Открыть заново';
+    retry.onclick = () => location.reload();
+    document.body.replaceChildren(retry);
+    throw error;
+  }
+}
