@@ -124,9 +124,9 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
           <button type="button" class="st-link" data-route="salary-settings">${icon('calculator')}<span>Параметры зарплаты</span>${icon('arrow')}</button>
           <button type="button" class="st-link" data-route="hours-settings">${icon('clock')}<span>Рабочее время</span>${icon('arrow')}</button>
           <button type="button" class="st-link" data-route="meals">${icon('meal')}<span>Питание</span>${icon('arrow')}</button>
-          <button type="button" class="st-link" data-route="tools">${icon('bank')}<span>Данные и инструменты</span>${icon('arrow')}</button>
+          <button class="st-link" id="openArchive">${icon("gear")}<span>Архив месяцев</span>${icon("arrow")}</button><button class="st-link" id="openBackups">${icon("gear")}<span>Резервные копии</span>${icon("arrow")}</button><button type="button" class="st-link" data-route="tools">${icon('bank')}<span>Импорт, экспорт и PDF</span>${icon('arrow')}</button>
         </div>
-        <p class="st-muted st-version" id="stVersion"></p>
+<button class="st-link" id="openUpdates">${icon("gear")}<span>Обновления приложения</span>${icon("arrow")}</button><button class="st-link" id="openColors">${icon("gear")}<span>Внешний вид</span>${icon("arrow")}</button><button class="st-link" id="openAbout">${icon("gear")}<span>О приложении</span>${icon("arrow")}</button><p class="st-muted st-version" id="stVersion"></p>
       </section>
       <section data-screen="salary-settings" hidden><div class="st-screen-title"><h2>Параметры зарплаты</h2></div><div id="stSalarySettings"></div></section>
       <section data-screen="hours-settings" hidden><div class="st-screen-title"><h2>Рабочее время</h2></div><div id="stHoursSettings"></div></section>
@@ -156,6 +156,76 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   const monthPicker = el('monthPicker');
   monthPicker.setAttribute('aria-label', 'Расчётный месяц');
   el('stMonthLabel').append(monthPicker);
+  const colorKey='salaryAppearanceV1';
+  const eventColors={
+    off:['Выходной','#C6DFA0'],day:['День','#103B4D'],night:['Ночь','#252D50'],
+    weekend:['За оплату','#18394B'],compEarn:['За отгул','#3C3728'],
+    compUse:['Отгул','#F4C77D'],overtime:['Сверхурочные','#B9D7F2'],vacation:['Отпуск','#514325']
+  };
+  const presets='C6DFA0 F4DD93 B8DFC7 B9D9F3 E9C9E1 E1E5EB 92C94D E5B94C 35C8AF 559CDB AA8DDE DB8C8C 24563E 103B4D 294C78 252D50 594064 6D4926 FFC4A8 B3EEFF 734A80 006B77 454F65 EAEAB0'.split(' ');
+  let colors={};
+  try {colors=JSON.parse(localStorage.getItem(colorKey)) || {};} catch {}
+  function contrast(hex){
+    const rgb=hex.slice(1).match(/../g).map(pair=>{
+      const c=parseInt(pair,16)/255;
+      return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;
+    });
+    return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722>.179?'#000000':'#ffffff';
+  }
+  function applyColors(){
+    for(const [key,[,fallback]] of Object.entries(eventColors)){
+      const color=/^#[0-9a-f]{6}$/i.test(colors[key])?colors[key]:fallback;
+      document.body.style.setProperty('--'+key,color);
+      document.body.style.setProperty('--ink-'+key,contrast(color));
+    }
+    document.body.style.setProperty('--rest','var(--off)');
+  }
+  applyColors();
+  const appearance=document.createElement('dialog');
+  appearance.id='appearance';
+  appearance.innerHTML=`<h2>Внешний вид</h2><select aria-label="Событие"></select>
+    <p id="toneSample"></p><div id="tones"></div>
+    <label>Свой цвет<input type="color"></label><label>HEX<input type="text" maxlength="7"></label>
+    <button>Применить</button><button>Вернуть стандартные цвета</button><button>Закрыть</button>`;
+  document.body.append(appearance);
+  const eventSelect=appearance.querySelector('select');
+  const [visual,hex]=appearance.querySelectorAll('input');
+  const [apply,reset,close]=appearance.querySelectorAll('button');
+  for(const [key,[label]] of Object.entries(eventColors))eventSelect.add(new Option(label,key));
+  function preview(value){
+    hex.value=value;
+    apply.disabled=!/^#[a-f0-9]{6}$/i.test(value);
+    if(apply.disabled)return;
+    visual.value=value;
+    const sample=el('toneSample');
+    sample.textContent=eventColors[eventSelect.value][0];
+    sample.style.background=value;
+    sample.style.color=contrast(value);
+  }
+  for(const code of presets){
+    const swatch=document.createElement('button');
+    swatch.style.background='#'+code;
+    swatch.setAttribute('aria-label','#'+code);
+    swatch.onclick=()=>preview('#'+code);
+    el('tones').append(swatch);
+  }
+  eventSelect.onchange=()=>preview(colors[eventSelect.value]||eventColors[eventSelect.value][1]);
+  visual.oninput=()=>preview(visual.value);
+  hex.oninput=()=>preview(hex.value);
+  apply.onclick=()=>{
+    localStorage.setItem(colorKey,JSON.stringify({...colors,[eventSelect.value]:hex.value}));
+    colors[eventSelect.value]=hex.value;
+    applyColors();
+  };
+  reset.onclick=()=>{localStorage.removeItem(colorKey);colors={};applyColors();eventSelect.onchange();};
+  close.onclick=()=>appearance.close();
+  el('openColors').onclick=()=>{eventSelect.onchange();appearance.showModal();};
+  el('openArchive').onclick=()=>monthPicker.click();
+  for(const id of ['openBackups','openUpdates']){
+    el(id).hidden=!window.AndroidBridge;
+    el(id).onclick=()=>window.AndroidBridge.checkUpdates();
+  }
+  el('openAbout').onclick=()=>el('stVersion').scrollIntoView({block:'center'});
   const picker = document.createElement('dialog');
   picker.id = 'stPeriod';
   picker.innerHTML = `<h2>Расчётный месяц</h2>
@@ -489,6 +559,13 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     const marks = calendarMarks(month, date);
     const off=month?.scheduledDaysOff?.[date] && !month?.vacationDates?.[date];
     const extra=month?.entries?.find(e=>e.date===date && ['weekend','compEarn'].includes(e.type));
+    const tone=month?.vacationDates?.[date]?'vacation':extra?.type ||
+      (off?'off':marks.some(([k])=>k==='moon')?'night':marks.some(([k])=>k==='sun')?'day':null);
+    if(tone){
+      button.dataset.tone=tone;
+      button.style.setProperty('--tile','var(--'+tone+')');
+      button.style.setProperty('--ink','var(--ink-'+tone+')');
+    }else delete button.dataset.tone;
     button.dataset.rest=off ? (extra?.type || 'off') : '';
     const day = Number(date.slice(-2));
     button.replaceChildren();
@@ -508,6 +585,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       const badge = document.createElement('span'), name = document.createElement('span');
       badge.className = 'st-day-mark st-day-' + kind;
       badge.innerHTML = icon(kind);
+      if(short==='Сверх')badge.dataset.overtime='';
       name.textContent = short;
       badge.append(name);
       button.append(badge);
