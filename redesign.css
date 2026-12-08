@@ -488,3 +488,7 @@ body.st-redesign[data-salary-mode=payroll]{--bg:#202C3A;--card:#2B3A4B;--accent:
 #stFrame .sc-cell[data-tone] .st-day-mark:nth-child(n+3) svg{width:10px;height:10px}
 #stFrame .sc-cell[data-tone] .st-day-mark.st-day-leave{color:var(--compUse)!important}
 #stFrame .sc-cell[data-tone] .st-day-mark[data-overtime]{color:var(--overtime)!important}
+#stFrame header.st-header{grid-template-columns:minmax(0,1fr);width:100%;max-width:none;justify-items:stretch;margin-bottom:4px}
+#stFrame #stScheduleTitle{font-size:clamp(16px,4.6vw,20px)!important}
+#stFrame #stScheduleTitle+button{font-size:12px;padding:8px;flex-shrink:0}
+#stFrame .sc-cell[data-tone=off] .st-day-number{color:var(--ink-off)!important}
