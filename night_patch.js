@@ -790,14 +790,17 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     el('scEditDate').textContent='Смена на '+date.split('-').reverse().join('.');
     const month=ensureMonth(currentMonth), box=el('scEditChoices');
     box.replaceChildren();
-    for(const key of [...Object.keys(kinds),'off']){
+    for(const key of [...Object.keys(kinds),'rest','off']){
       const b=document.createElement('button');
-      b.type='button';b.textContent=key==='off'?'Убрать смену':kinds[key][1]+' · '+qty(kinds[key][3])+' ч';
-      b.setAttribute('aria-pressed',String(types(month,date).includes(key)));
+      b.type='button';b.textContent=key==='rest'?'Выходной':key==='off'?'Не заполнено':kinds[key][1]+' · '+qty(kinds[key][3])+' ч';
+      b.setAttribute('aria-pressed',String(key==='rest'?!!month.scheduledDaysOff?.[date]:key==='off'?!month.scheduledDaysOff?.[date]&&!types(month,date).length:types(month,date).includes(key)));
       b.onclick=()=>{
         month.shiftCalendar ||= {};
         if(month.scheduledDaysOff) delete month.scheduledDaysOff[date];
-        if(key==='off')delete month.shiftCalendar[date];else month.shiftCalendar[date]=[key];
+        if(key==='rest'||key==='off'){
+          delete month.shiftCalendar[date];
+          if(key==='rest') (month.scheduledDaysOff ||= {})[date]=true;
+        }else month.shiftCalendar[date]=[key];
         shiftEditor.close();render();
       };
       box.append(b);
@@ -891,7 +894,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
   function draw() {
     const month = ensureMonth(currentMonth);
     if (!selected.startsWith(currentMonth+'-')) selected = currentMonth+'-01';
-    const stamp = JSON.stringify([currentMonth,selected,scheduled(month),vacationDates(month),month.useShiftCalendar,(month.entries||[]).map(e=>[e.date,e.type,e.paidHours])]);
+    const stamp = JSON.stringify([currentMonth,selected,scheduled(month),month.scheduledDaysOff,vacationDates(month),month.useShiftCalendar,(month.entries||[]).map(e=>[e.date,e.type,e.paidHours])]);
     if (stamp === snapshot && drawnMonth === month) return;
     drawnMonth = month;
     snapshot = stamp;
