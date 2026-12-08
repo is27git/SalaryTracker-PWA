@@ -462,3 +462,16 @@ body #stFrame [data-rest="off"] { background:var(--rest,#C6DFA0)!important;color
 body #stFrame [data-rest="off"] .st-day-number {color:inherit!important}
 body #stFrame [data-rest="weekend"],body #stFrame [data-rest="compEarn"] {background:#18394B!important;box-shadow:inset 0 -4px var(--rest,#C6DFA0)!important}
 body #stFrame [data-rest="compEarn"] {background:#3C3728!important}
+@media screen {
+body.st-redesign {--bg:#09232F;--card:#103040;--accent:#69E1CF;--st-active:#205665;--warning:#F4C77D;--danger:var(--warning);--accent2:var(--accent);--positive:var(--accent);--st-nav:var(--card);--salary:var(--card)}
+body.st-redesign[data-salary-mode=plan]{--bg:#24223C;--card:#34324C;--accent:#C5B9FF;--st-active:#514775}
+body.st-redesign[data-salary-mode=payroll]{--bg:#202C3A;--card:#2B3A4B;--accent:#B9D7F2;--st-active:#405C76}
+#stFrame .st-brand,#stFrame .st-context{width:100%;justify-content:space-between}
+#stFrame #salaryModes button{white-space:nowrap;word-break:normal}
+#stPeriod{width:min(92vw,380px);padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--text)}
+#stPeriod .period-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+#stPeriod button{min-height:44px;background:var(--bg);color:var(--text);border-radius:12px}
+#stPeriod button[aria-pressed=true],#stPeriod .st-brand:last-child button:last-child{background:var(--st-active);color:var(--accent);border:1px solid var(--accent)}
+#stPeriod .st-brand{margin-top:14px;justify-content:space-between}
+@media(max-width:370px){#stFrame .st-context{flex-wrap:wrap}#stModes{flex-basis:100%}#stFrame .st-month{margin-left:auto}}
+}
