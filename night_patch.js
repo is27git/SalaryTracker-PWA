@@ -937,6 +937,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
       grid.append(btn);
     }
     el('scDate').textContent='Смены на '+selected.split('-').reverse().join('.');
+    window.salaryRedesign?.selectedDay(month,selected);
     el('scTypes').replaceChildren();
     for(const [key,[,name,time,h]] of Object.entries(kinds)){
       const btn=document.createElement('button'), active=types(month,selected).includes(key);

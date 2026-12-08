@@ -13,6 +13,10 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     calculator: '<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8 7h8m-8 4h.1m3.9 0h.1m3.9 0h.1M8 15h.1m3.9 0h.1m3.9 0h.1M8 18h.1m3.9 0h.1m3.9 0h.1"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.6 2.2 2 .9 2-.9 2 3.5-1.6 1.6.2 2.2 1.9 1.5-2 3.5-2.2-.6-1.9 1.3-.3 2.3h-4l-.4-2.3-2-1-2.2.7-2-3.5 1.7-1.5-.1-2.2-1.6-1.6 2-3.5 2.2.7 1.9-1.3z" transform="translate(1 .2)"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    wallet:'<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M4 7V5l13-3v4m4 5h-6v5h6"/>',
+    earn:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-9 2v6m-3-3h6"/>',
+    used:'<circle cx="12" cy="12" r="9"/><path d="M7 12h10"/>',
+    extra:'<path d="M12 21a9 9 0 1 1 9-9M12 6v6l3 2m4 1v7m-3.5-3.5h7"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',
     moon: '<path d="M20.7 15A9 9 0 0 1 9 3.3 9 9 0 1 0 20.7 15Z"/>',
     bank: '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M9 5V3h6v2m-3 5v6m-3-3h6"/>',
@@ -176,7 +180,8 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     for(const [key,[,fallback]] of Object.entries(eventColors)){
       const color=/^#[0-9a-f]{6}$/i.test(colors[key])?colors[key]:fallback;
       document.body.style.setProperty('--'+key,color);
-      document.body.style.setProperty('--ink-'+key,contrast(color));
+      const inks={off:'#24391D',day:'#69E1CF',night:'#C5C9FF',weekend:'#EDF5FB',compEarn:'#F4C77D',vacation:'#FFE0A0'};
+      document.body.style.setProperty('--ink-'+key,color===fallback && inks[key] || contrast(color));
     }
     document.body.style.setProperty('--rest','var(--off)');
   }
@@ -543,9 +548,9 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     }
     const events = (month?.entries || []).filter(entry => entry.date === date);
     const kinds = {
-      weekend: ['plus','Выход','Выходной · оплата'], overtime: ['plus','Сверх','Сверхурочные · оплата'],
-      compEarn: ['bank','Банк +','Выходной · в банк отгулов'], overtimeComp: ['bank','Сверх +','Сверхурочные · в банк отгулов'],
-      compUse: ['leave','Отгул','Отгул использован'], basePlus: ['plus','Часы +','Добавлены тарифные часы'],
+      weekend: ['wallet','За оплату','Выходной · оплата'], overtime: ['extra','Сверх','Сверхурочные · оплата'],
+      compEarn: ['earn','За отгул','Выходной · в банк отгулов'], overtimeComp: ['bank','Сверх +','Сверхурочные · в банк отгулов'],
+      compUse: ['used','Отгул','Отгул использован'], basePlus: ['plus','Часы +','Добавлены тарифные часы'],
       baseMinus: ['leave','Часы −','Неоплачиваемое отсутствие'], note: ['document','Запись','Заметка']
     };
     for (const kind of new Set(events.map(entry => entry.type))) marks.push(kinds[kind] || ['document','Запись','Запись журнала']);
@@ -554,6 +559,29 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     return marks;
   }
 
+  const dayCard=document.createElement('section');
+  dayCard.className='st-card st-selected';
+  const actions=document.createElement('details');
+  actions.innerHTML='<summary>Детали и действия</summary>';
+  el('scDate').before(dayCard,actions);
+  const dayTitle=el('scDate');
+  dayCard.append(dayTitle);
+  const dayInfo=document.createElement('div');
+  dayCard.append(dayInfo);
+  actions.append(el('scTypes'),el('scSchedule'),el('scVacation'),el('scVacationHelp'));
+  function selectedDay(month,date){
+    const status=month.vacationDates?.[date]?'Отпуск':month.scheduledDaysOff?.[date]?'Выходной':
+      (month.shiftCalendar?.[date]||[]).map(k=>k==='night'?'Ночь':k==='short'?'5/2':'День').join(', ')||'Не заполнено';
+    dayTitle.textContent=fmtDate(date)+' · '+status;
+    dayInfo.replaceChildren();
+    for(const e of month.entries.filter(e=>e.date===date)){
+      const line=document.createElement('p');
+      const name=calendarMarks({entries:[e]},date)[0][2];
+      const night=window.salaryNightInterval?.(e.start,e.end)||0;
+      line.textContent=name+(e.start && e.end?' · '+eventInterval(e)+' · '+Math.round(e.actualHours*60)+' мин · '+(['compEarn','compUse','overtimeComp'].includes(e.type)?'Банк':'К оплате')+' '+hoursText(e.paidHours)+(night?' · Ночные '+Math.round(night*60)+' мин':''):'');
+      dayInfo.append(line);
+    }
+  }
   function calendarCell(button, month, date) {
     if (!button.dataset.date) button.dataset.date = date;
     const marks = calendarMarks(month, date);
@@ -593,7 +621,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     button.setAttribute('aria-label', [fmtDate(date), ...(off?["Штатный выходной"]:[]), ...marks.map(([, , title]) => title)].join(', '));
   }
 
-  const legend = [['sun','День'],['moon','Ночь'],['plus','Доп. работа'],['bank','В банк'],['leave','Отгул'],['vacation','Отпуск']];
+  const legend = [['sun','День'],['moon','Ночь'],['wallet','За оплату'],['earn','За отгул'],['extra','Сверхурочные'],['used','Отгул'],['vacation','Отпуск']];
   for (const [kind, title] of legend) {
     const badge = document.createElement('span');
     badge.innerHTML = icon(kind);
@@ -994,8 +1022,10 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     queuePaint();
   };
 
-  window.salaryRedesign = {back, calendarCell, openEntry, closeEntry: () => entryDialog.close()};
+  window.salaryRedesign = {back, calendarCell, selectedDay, openEntry, closeEntry: () => entryDialog.close()};
 
+  const initialDate=dayTitle.textContent.match(/(\d{2})\.(\d{2})\.(\d{4})/);
+  if(initialDate)selectedDay(app.months[currentMonth],initialDate.slice(1).reverse().join('-'));
   for (const cell of oldCalendar.querySelectorAll('#scGrid button[data-date]')) {
     calendarCell(cell, app.months[currentMonth], cell.dataset.date);
   }

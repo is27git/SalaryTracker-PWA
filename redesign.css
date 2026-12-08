@@ -492,3 +492,9 @@ body.st-redesign[data-salary-mode=payroll]{--bg:#202C3A;--card:#2B3A4B;--accent:
 #stFrame #stScheduleTitle{font-size:clamp(16px,4.6vw,20px)!important}
 #stFrame #stScheduleTitle+button{font-size:12px;padding:8px;flex-shrink:0}
 #stFrame .sc-cell[data-tone=off] .st-day-number{color:var(--ink-off)!important}
+#stFrame .st-selected{margin:10px 0;padding:12px;line-height:1.45}
+#stFrame .st-selected p{margin:6px 0;font-size:13px}
+#stFrame .sc-cell .st-day-mark:is(.st-day-used,[data-overtime]){background:var(--compUse)!important;color:var(--ink-compUse)!important;border-radius:6px}
+#stFrame .sc-cell[data-tone] .st-day-mark[data-overtime],#stFrame .sc-cell .st-day-mark.st-day-extra{background:var(--overtime)!important;color:var(--ink-overtime)!important}
+#stFrame .sc-cell[data-tone] .st-day-mark.st-day-used{background:var(--compUse)!important;color:var(--ink-compUse)!important}
+#stFrame .sc-cell .st-day-mark span{white-space:normal;line-height:1.08;color:inherit}
