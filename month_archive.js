@@ -181,10 +181,15 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
         key + ' — неверная дата отпускных');
     }
     if (month.useShiftCalendar != null) requireValue(typeof month.useShiftCalendar === 'boolean', key + ' — неверный режим графика');
-    for (const name of ['shiftCalendar', 'factScheduleSnapshot', 'vacationDates', 'factVacationSnapshot']) {
+    for (const name of ['shiftCalendar', 'factScheduleSnapshot', 'vacationDates', 'factVacationSnapshot', 'scheduledDaysOff', 'factDaysOffSnapshot']) {
       if (month[name] == null) continue;
       requireValue(object(month[name]), key + ' — повреждён график');
       for (const [date, value] of Object.entries(month[name])) {
+        if(name==='scheduledDaysOff' || name==='factDaysOffSnapshot'){
+          const shifts=name==='scheduledDaysOff'?month.shiftCalendar:month.factScheduleSnapshot;
+          requireValue(dateKey(date) && date.startsWith(key+'-') && value===true && !shifts?.[date]?.length, key+' — неверный выходной');
+          continue;
+        }
         const isVacation = name === 'vacationDates' || name === 'factVacationSnapshot';
         requireValue(dateKey(date) && date.startsWith(key + '-') && (isVacation
           ? typeof value === 'boolean'

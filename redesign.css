@@ -457,3 +457,8 @@ body.st-redesign .wrap {
   body.st-redesign { color:#111 !important; background:#fff !important; color-scheme:light; }
   body.st-redesign .wrap { display:none !important; }
 }
+
+body #stFrame [data-rest="off"] { background:var(--rest,#C6DFA0)!important;color:#24391D!important }
+body #stFrame [data-rest="off"] .st-day-number {color:inherit!important}
+body #stFrame [data-rest="weekend"],body #stFrame [data-rest="compEarn"] {background:#18394B!important;box-shadow:inset 0 -4px var(--rest,#C6DFA0)!important}
+body #stFrame [data-rest="compEarn"] {background:#3C3728!important}

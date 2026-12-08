@@ -455,12 +455,20 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   function calendarCell(button, month, date) {
     if (!button.dataset.date) button.dataset.date = date;
     const marks = calendarMarks(month, date);
+    const off=month?.scheduledDaysOff?.[date] && !month?.vacationDates?.[date];
+    const extra=month?.entries?.find(e=>e.date===date && ['weekend','compEarn'].includes(e.type));
+    button.dataset.rest=off ? (extra?.type || 'off') : '';
     const day = Number(date.slice(-2));
     button.replaceChildren();
     const number = document.createElement('span');
     number.className = 'st-day-number';
     number.textContent = day;
     button.append(number);
+    if(off && !marks.length) {
+      const label=document.createElement('span');
+      label.textContent='Вых.';
+      button.append(label);
+    }
     button.classList.toggle('st-night-day', marks.some(([kind]) => kind === 'moon'));
     button.classList.toggle('st-working-day', marks.some(([kind]) => kind === 'sun'));
     button.classList.toggle('st-vacation-day', marks.some(([kind]) => kind === 'vacation'));
@@ -472,7 +480,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       badge.append(name);
       button.append(badge);
     }
-    button.setAttribute('aria-label', [fmtDate(date), ...marks.map(([, , title]) => title)].join(', '));
+    button.setAttribute('aria-label', [fmtDate(date), ...(off?["Штатный выходной"]:[]), ...marks.map(([, , title]) => title)].join(', '));
   }
 
   const legend = [['sun','День'],['moon','Ночь'],['plus','Доп. работа'],['bank','В банк'],['leave','Отгул'],['vacation','Отпуск']];

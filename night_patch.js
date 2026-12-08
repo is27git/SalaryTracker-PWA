@@ -796,6 +796,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
       b.setAttribute('aria-pressed',String(types(month,date).includes(key)));
       b.onclick=()=>{
         month.shiftCalendar ||= {};
+        if(month.scheduledDaysOff) delete month.scheduledDaysOff[date];
         if(key==='off')delete month.shiftCalendar[date];else month.shiftCalendar[date]=[key];
         shiftEditor.close();render();
       };
@@ -816,7 +817,14 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     for(let day=first;day<=last;day++){
       const date=currentMonth+'-'+String(day).padStart(2,'0');
       const kind=cycleShift(el('scCycle').value,day-first,new Date(year,m-1,day).getDay());
-      if(kind)schedule[date]=[kind];else delete schedule[date];
+      month.scheduledDaysOff ||= {};
+      if(kind){
+        schedule[date]=[kind];
+        delete month.scheduledDaysOff[date];
+      } else {
+        delete schedule[date];
+        month.scheduledDaysOff[date]=true;
+      }
     }
     month.shiftCalendar=schedule;shiftEditor.close();render();
   };
@@ -935,10 +943,24 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
         month.shiftCalendar ||= {};
         const next=types(month,selected).filter(k=>k!==key && (key==='night'||k==='night'||active));
         if(!active)next.push(key);
+        if(month.scheduledDaysOff) delete month.scheduledDaysOff[selected];
         if(next.length)month.shiftCalendar[selected]=next;else delete month.shiftCalendar[selected];
         render();
       };
       el('scTypes').append(btn);
+    }
+    for(const off of [true,false]){
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=off?'Выходной':'Не заполнено';
+      button.setAttribute('aria-pressed',String(!types(month,selected).length && !!month.scheduledDaysOff?.[selected]===off));
+      button.onclick=()=>{
+        if(month.shiftCalendar) delete month.shiftCalendar[selected];
+        if(off) (month.scheduledDaysOff ||= {})[selected]=true;
+        else if(month.scheduledDaysOff) delete month.scheduledDaysOff[selected];
+        render();
+      };
+      el('scTypes').append(button);
     }
     const vacationCount=Object.keys(vacationDates(month)).filter(date=>date.startsWith(currentMonth+'-')&&vacationDates(month)[date]).length;
     el('scVacationHelp').textContent=vacationCount?'Отпуск в этом месяце: '+vacationCount+' дн. · смены в отпуске исключены из расчёта по графику.':'';
@@ -1048,10 +1070,19 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
           const source=fact.shiftCalendar || {};
           const previous=plan.factScheduleSnapshot || {};
           const schedule=plan.shiftCalendar || {};
-          for(const date of new Set([...Object.keys(source),...Object.keys(previous)])) {
+          const daysOff=fact.scheduledDaysOff || {};
+          const priorOff=plan.factDaysOffSnapshot || {};
+          const localOff=plan.scheduledDaysOff || {};
+          for(const date of new Set([...Object.keys(source),...Object.keys(previous),...Object.keys(daysOff),...Object.keys(priorOff)])) {
+            if(!!localOff[date]!==!!priorOff[date]) continue;
             if(JSON.stringify(schedule[date])!==JSON.stringify(previous[date]))continue;
+            if(daysOff[date]) localOff[date]=true; else delete localOff[date];
             if(source[date])schedule[date]=source[date].slice();
             else delete schedule[date];
+          }
+          if(fact.scheduledDaysOff || plan.factDaysOffSnapshot){
+            plan.scheduledDaysOff=localOff;
+            plan.factDaysOffSnapshot={...daysOff};
           }
           plan.shiftCalendar=schedule;
           plan.factScheduleSnapshot=JSON.parse(JSON.stringify(source));
