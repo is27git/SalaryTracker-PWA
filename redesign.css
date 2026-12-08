@@ -475,3 +475,16 @@ body.st-redesign[data-salary-mode=payroll]{--bg:#202C3A;--card:#2B3A4B;--accent:
 #stPeriod .st-brand{margin-top:14px;justify-content:space-between}
 @media(max-width:370px){#stFrame .st-context{flex-wrap:wrap}#stModes{flex-basis:100%}#stFrame .st-month{margin-left:auto}}
 }
+#appearance{width:min(92vw,390px);max-height:85dvh;overflow:auto;background:var(--card);color:var(--text);border-radius:20px;padding:18px;border:1px solid var(--line)}
+#appearance>button,#appearance input,#appearance select{width:100%;margin:4px 0;min-height:42px}
+#tones{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+#tones button{min-width:0;min-height:36px;border-radius:10px;padding:0}
+#toneSample{padding:18px;text-align:center;border-radius:12px}
+#stFrame .sc-cell[data-tone]{background:var(--tile)!important;color:var(--ink)!important}
+#stFrame .sc-cell[data-tone] .st-day-number,#stFrame .sc-cell[data-tone] .st-day-mark{color:inherit!important;background:none!important}
+#stFrame .sc-cell[data-tone] .st-day-mark svg{width:16px;height:16px}
+#stFrame .sc-cell[data-tone] .st-day-mark{display:flex;flex-direction:column;align-items:center;font-size:10px;width:100%;padding:0}
+#stFrame .sc-cell[data-tone] .st-day-mark:nth-child(n+3){flex-direction:row;font-size:9px}
+#stFrame .sc-cell[data-tone] .st-day-mark:nth-child(n+3) svg{width:10px;height:10px}
+#stFrame .sc-cell[data-tone] .st-day-mark.st-day-leave{color:var(--compUse)!important}
+#stFrame .sc-cell[data-tone] .st-day-mark[data-overtime]{color:var(--overtime)!important}
