@@ -99,7 +99,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
         </div>
       </section>
       <section data-screen="schedule" aria-labelledby="stScheduleTitle" hidden>
-        <div class="st-screen-title"><h2 id="stScheduleTitle">График</h2><button type="button" class="st-outline" data-route="hours-settings">Настройки часов</button></div>
+        <div class="st-screen-title"><h2 id="stScheduleTitle">Табель учёта времени</h2><button type="button" class="st-outline" data-route="hours-settings">Настройки часов</button></div>
         <div id="stScheduleMount"></div>
         <div id="stReferenceSchedule" class="st-card" hidden></div>
         <div id="stCalendarLegend" class="st-legend"></div>
