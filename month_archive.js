@@ -718,7 +718,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
           <button type="button" class="ghost" id="salaryPayrollCopy">Заполнить из Факта</button>
           <button type="button" class="ghost" id="salaryPayrollConfirm">Подтвердить предварительные суммы</button>
         </div>
-        <div id="salaryOfficialFields"></div>
+        <details id="sheetControl"><summary>Контроль официальных сумм</summary><div id="sheetChecks"></div></details><div id="salaryOfficialFields"></div>
         <details id="salaryCompareSection"><summary>Сверка начислений</summary>
           <label id="salaryComparePairLabel"><span>Сравнить</span><select id="salaryComparePair">
             <option value="hide-plan">Расчётка и Факт</option>
@@ -774,6 +774,43 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     const picker = el('monthPicker');
     const status = el('salaryPayrollStatus');
     let view = false, sheetKey = null;
+    function showChecks(values) {
+      const panel = el('sheetChecks');
+      panel.replaceChildren();
+      const officialValue = id => values[id]?.source === 'official' ? values[id].value : undefined;
+      function check(title, ids, target, sign) {
+        const known = ids.filter(id => officialValue(id) !== undefined);
+        const sum = known.reduce((total,id) => total + Math.round(officialValue(id)*100),0);
+        const line = document.createElement('p');
+        line.textContent = title + ' · ' + known.length + '/' + ids.length + ' · ' + (known.length ? money(sum/100) : 'нет данных');
+        const expected = officialValue(target);
+        if (expected !== undefined) line.textContent += ' · по расчётке ' + money(expected);
+        if (known.length !== ids.length || expected === undefined) {
+          line.textContent += ' · неполные данные';
+        } else {
+          const delta = sign * sum - Math.round(expected*100);
+          line.textContent += delta ? ' · ⚠ расхождение ' + money(delta/100) : ' · совпадает';
+          if (delta) line.style.color = '#F4C77D';
+        }
+        panel.append(line);
+      }
+      check('Сумма начислений',groups[2][2].map(([id])=>id),'gross',1);
+      const deductions = ['tax','advance','mealDeduction','otherDeduction'];
+      const gross = officialValue('gross');
+      const due = officialValue('payNow');
+      const known = deductions.filter(id => officialValue(id) !== undefined);
+      const total = known.reduce((n,id)=>n+Math.round(officialValue(id)*100),0);
+      const line = document.createElement('p');
+      line.textContent = 'Удержания и аванс · '+known.length+'/4 · '+(known.length ? money(total/100) : 'нет данных');
+      if (known.length === 4 && gross !== undefined && due !== undefined) {
+        const control = Math.round(gross*100)-total;
+        const delta = control-Math.round(due*100);
+        line.textContent += ' · к выплате по расчёту '+money(control/100)+' · официально '+money(due);
+        line.textContent += delta ? ' · ⚠ расхождение '+money(delta/100) : ' · совпадает';
+        if(delta) line.style.color='#F4C77D';
+      } else line.textContent += ' · неполные данные';
+      panel.append(line);
+    }
     let pendingImport = null, previewState = null;
     const inputs = new Map(), sheetDerived = new Map(), badges = new Map();
     const official = key => payrollBase().months[key];
@@ -930,6 +967,8 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
         : drafts ? 'Предварительных полей · ' + drafts : 'Месяц открыт для ввода.';
       el('salaryPayrollCreate').hidden = !!month;
       el('salaryPayrollConfirm').hidden = drafts === 0;
+      el('sheetControl').hidden = !month;
+      showChecks(values);
       el('salaryOfficialFields').hidden = !month;
       for (const [id, input] of inputs) {
         const record = values[id];
