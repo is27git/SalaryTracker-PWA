@@ -156,14 +156,46 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   const monthPicker = el('monthPicker');
   monthPicker.setAttribute('aria-label', 'Расчётный месяц');
   el('stMonthLabel').append(monthPicker);
-  monthPicker.addEventListener('click', event => {
-    if (!monthPicker.showPicker) return;
-    try {
-      monthPicker.showPicker();
-      event.preventDefault();
-    } catch (_) {
-      // Keep the browser's own month input behavior when showPicker is unavailable.
+  const picker = document.createElement('dialog');
+  picker.id = 'stPeriod';
+  picker.innerHTML = `<h2>Расчётный месяц</h2>
+    <div class="st-brand"><button aria-label="Предыдущий год">‹</button><strong></strong><button aria-label="Следующий год">›</button></div>
+    <div class="period-grid"></div><small>● Есть сохранённые данные</small>
+    <div class="st-brand"><button>Отмена</button><button>Открыть месяц</button></div>`;
+  document.body.append(picker);
+  const [prevYear,nextYear,cancelPeriod,applyPeriod] = picker.querySelectorAll('button');
+  let chosenPeriod, visibleYear, savedPeriods;
+  function paintPeriod(){
+    picker.querySelector('strong').textContent = visibleYear;
+    const grid = picker.querySelector('.period-grid');
+    grid.replaceChildren();
+    for(let i=1;i<=12;i++){
+      const key = visibleYear+'-'+String(i).padStart(2,'0');
+      const button = document.createElement('button');
+      button.textContent = ['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'][i-1]+(savedPeriods[key]?' ●':'');
+      button.setAttribute('aria-pressed',String(key===chosenPeriod));
+      button.onclick=()=>{chosenPeriod=key;paintPeriod();};
+      grid.append(button);
     }
+    applyPeriod.disabled = !chosenPeriod.startsWith(visibleYear+'-');
+  }
+  prevYear.onclick=()=>{visibleYear=Math.max(1000,visibleYear-1);paintPeriod();};
+  nextYear.onclick=()=>{visibleYear=Math.min(9999,visibleYear+1);paintPeriod();};
+  cancelPeriod.onclick=()=>picker.close();
+  applyPeriod.onclick=()=>{
+    picker.close();
+    if(monthPicker.value===chosenPeriod)return;
+    monthPicker.value=chosenPeriod;
+    monthPicker.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  monthPicker.addEventListener('click', event=>{
+    event.preventDefault();
+    chosenPeriod=monthPicker.value;
+    visibleYear=Number(chosenPeriod.slice(0,4));
+    const snapshot=window.salaryArchive.snapshot();
+    savedPeriods=snapshot.bases[document.body.dataset.salaryMode]?.months || {};
+    paintPeriod();
+    picker.showModal();
   });
   oldMode.removeAttribute('style');
   oldMode.classList.add('st-mode-switch');
