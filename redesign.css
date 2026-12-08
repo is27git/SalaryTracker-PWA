@@ -516,3 +516,7 @@ body.st-redesign dialog:is(#stAsk,#salaryImportDialog,#scQuick,#scEdit,#scVacati
 #stAsk::backdrop{background:#020911bf}
 #stAsk button{background:var(--bg);color:var(--text);min-height:44px}
 #stAsk .primary{background:var(--st-active);color:var(--accent)}
+#stFrame .st-selected>button{width:100%;margin-top:10px}
+#stFrame #salaryCompareSection>summary{display:none!important}
+#stPeriod .st-brand button{min-width:44px}
+#stFrame .sc-cell[data-tone] .st-day-mark span{align-self:center}

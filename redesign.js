@@ -314,7 +314,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   el('addEntryBtn').classList.add('st-button');
 
   const comparison = el('salaryCompareSection');
-  comparison.querySelector('summary').remove();
+  comparison.querySelector('summary').hidden=true;
   comparison.open = true;
   el('stComparison').append(comparison);
   el('stOfficialEditor').append(el('salaryPayrollPanel'));
@@ -449,7 +449,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   el('stHours').append(hoursPanel);
   el('stEarnings').append(moneyPanel);
 
-  let version = '7.0 RC1';
+  let version = '7.0 RC3';
   try { version = window.AndroidBridge?.getAppVersion?.() || version; } catch (_) {}
   document.title = 'SalaryTracker ' + version;
   el('stVersion').textContent = 'SalaryTracker ' + version + (updates ? '' : ' · тестовая PWA');
@@ -589,6 +589,8 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   const dayInfo=document.createElement('div');
   dayCard.append(dayInfo);
   dayCard.append(actions);
+  const help=oldCalendar.querySelector(':scope > details');
+  if(help)actions.append(help);
   const restNote=document.createElement('div');
   restNote.className='st-rest-note';
   restNote.textContent='Выходной · светлый фон по графику. Полоска — исходный выходной.';
@@ -655,6 +657,11 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     el('stCalendarLegend').append(badge);
   }
 
+  const refCard=document.createElement('section');
+  refCard.className='st-card st-selected';
+  refCard.innerHTML='<b></b><div></div><button type="button" class="st-outline" data-route="journal">Журнал Факта · только просмотр</button>';
+  el('stCalendarLegend').before(refCard);
+  let referenceDate;
   function referenceSchedule(view) {
     const target = el('stReferenceSchedule');
     target.replaceChildren();
@@ -677,7 +684,21 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       button.className = 'sc-cell';
       button.type = 'button';
       calendarCell(button, view.factMonth, date);
+      function describe(){
+        referenceDate=date;
+        refCard.querySelector('b').textContent=fmtDate(date)+' · Факт, справочно';
+        const info=refCard.querySelector('div');
+        const base=view.factMonth?.vacationDates?.[date]?'Отпуск':view.factMonth?.scheduledDaysOff?.[date]?'Выходной':window.salaryShiftDetails(view.factMonth||{},date).join(' · ')||'Не заполнено';
+        info.textContent='По графику — '+base;
+        for(const entry of view.factMonth?.entries?.filter(e=>e.date===date)||[]){
+          const line=document.createElement('p');
+          line.textContent=calendarMarks({entries:[entry]},date)[0][2]+' · '+eventInterval(entry);
+          info.append(line);
+        }
+      }
+      if(date===(referenceDate?.startsWith(view.month+'-')?referenceDate:view.month+'-01'))describe();
       button.onclick = () => {
+        describe();
         el('stDayReferenceTitle').textContent = fmtDate(date);
         const panel = el('stDayReferenceBody');
         panel.replaceChildren();
@@ -942,7 +963,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     el('stMonthValue').textContent = new Intl.DateTimeFormat('ru-RU', {month:'short', year:'numeric'})
       .format(monthDate).replace(/\s*г\.$/, '');
     oldCalendar.hidden = official;
-    dayCard.hidden=official;
+    dayCard.hidden=official;refCard.hidden=!official;
     el('stReferenceSchedule').hidden = !official;
     el('stJournalMount').hidden = official;
     el('stReferenceJournal').hidden = !official;
