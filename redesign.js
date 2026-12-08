@@ -6,6 +6,25 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
 (() => {
   if (window.salaryRedesign || !window.salaryArchive?.readView || !el('salaryModes') || !el('shiftCalendar')) return;
 
+  window.stAsk=(message,title='Подтвердите действие',action='Продолжить')=>new Promise(resolve=>{
+    if(el('stAsk'))return resolve(false);
+    const d=document.createElement('dialog');
+    d.id='stAsk';
+    d.setAttribute('aria-labelledby','stAskTitle');
+    d.innerHTML='<form method="dialog"><h3 id="stAskTitle"></h3><p></p><div class="actions"><button value="cancel" autofocus>Отмена</button><button value="yes" class="primary"></button></div></form>';
+    d.querySelector('h3').textContent=title;
+    d.querySelector('p').textContent=message;
+    d.querySelector('.primary').textContent=action;
+    d.onclose=()=>{d.remove();resolve(d.returnValue==='yes');};
+    document.body.append(d);
+    d.showModal();
+  });
+  window.stToast=message=>{
+    el('stToast')?.remove();
+    const t=document.createElement('div');
+    t.id='stToast';t.role='status';t.textContent=message;
+    document.body.append(t);setTimeout(()=>t.remove(),3000);
+  };
   const iconPaths = {
     home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-6h6v6"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-13 4h2m4 0h2m-8 3h2"/>',
@@ -351,6 +370,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
 
   const formSettings = el('stSalarySettings');
   const workSettings = el('stHoursSettings');
+  el('btkPct').closest('label').querySelector('.label span').textContent='Надбавка за стаж / ученические выплаты, %';
   const tariffSettings = detail('Тариф и стаж', formSettings, true);
   moveFields(tariffSettings, ['grade','hourlyRate','serviceYears','btkPct']);
   for (const id of ['rememberGradeRateBtn','rememberServicePctBtn']) {
@@ -568,16 +588,22 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   dayCard.append(dayTitle);
   const dayInfo=document.createElement('div');
   dayCard.append(dayInfo);
+  dayCard.append(actions);
+  const restNote=document.createElement('div');
+  restNote.className='st-rest-note';
+  restNote.textContent='Выходной · светлый фон по графику. Полоска — исходный выходной.';
+  el('stCalendarLegend').before(restNote,dayCard);
   actions.append(el('scTypes'),el('scSchedule'),el('scVacation'),el('scVacationHelp'));
   function selectedDay(month,date){
     const status=month.vacationDates?.[date]?'Отпуск':month.scheduledDaysOff?.[date]?'Выходной':
       (month.shiftCalendar?.[date]||[]).map(k=>k==='night'?'Ночь':k==='short'?'5/2':'День').join(', ')||'Не заполнено';
-    dayTitle.textContent=fmtDate(date)+' · '+status;
-    dayInfo.replaceChildren();
-    for(const e of month.entries.filter(e=>e.date===date)){
+    dayTitle.textContent=new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long'})+' · выбранная дата';
+    dayInfo.textContent=window.salaryShiftDetails(month,date).join(' · ') || 'По графику — '+status;
+
+    for(const e of (month.entries||[]).filter(e=>e.date===date)){
       const line=document.createElement('p');
       const name=calendarMarks({entries:[e]},date)[0][2];
-      const night=window.salaryNightInterval?.(e.start,e.end)||0;
+      const night=e.start && e.end ? window.salaryNightInterval?.(e.start,e.end)||0 : 0;
       line.textContent=name+(e.start && e.end?' · '+eventInterval(e)+' · '+Math.round(e.actualHours*60)+' мин · '+(['compEarn','compUse','overtimeComp'].includes(e.type)?'Банк':'К оплате')+' '+hoursText(e.paidHours)+(night?' · Ночные '+Math.round(night*60)+' мин':''):'');
       dayInfo.append(line);
     }
@@ -655,7 +681,8 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
         el('stDayReferenceTitle').textContent = fmtDate(date);
         const panel = el('stDayReferenceBody');
         panel.replaceChildren();
-        const descriptions = calendarMarks(view.factMonth, date).map(([, , title]) => title);
+        const descriptions = [...window.salaryShiftDetails(view.factMonth||{},date),...calendarMarks({...view.factMonth,shiftCalendar:{}},date).map(([, , title]) => title)];
+        if(view.factMonth?.scheduledDaysOff?.[date])descriptions.unshift('По графику — выходной');
         for (const entry of view.factMonth?.entries?.filter(row => row.date === date) ?? []) {
           const interval = eventInterval(entry);
           if (interval !== '—') descriptions.push((typeLabels[entry.type] ?? entry.type) + ' · ' + interval);
@@ -824,6 +851,19 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       } else {
         value = calc.empty ? undefined : calc.data?.[key];
         hint = sources[key];
+        if(!calc.empty && (key==='baseHours'||key==='nightHours')){
+          const m=app.months[view.month];
+          const auto=effectiveParams({...defaults,...m.params,nightAutoV45:true},m.entries,{...m,useShiftCalendar:true},{months:app.months,monthKey:view.month});
+          const field=key==='baseHours'?'baseHours':'nightHoursActual';
+          hint+=' · По графику с журналом '+hoursText(auto[field])+' · Вручную '+hoursText(m.params[field]);
+        }
+        if(['weekendHours','overtimeHours'].includes(key)){
+          const kind=key==='weekendHours'?'weekend':'overtime';
+          const rows=(calc.entries||[]).filter(e=>e.type===kind);
+          const minutes=rows.reduce((n,e)=>n+Math.round((e.actualHours??durationHours(e.start,e.end))*60),0);
+          const manual=app.months[view.month]?.params?.[key];
+          hint+=' · Факт '+(rows.length?minutes+' мин':'—')+' · Авто '+(rows.length?hoursText(aggregateWork[kind]):'—')+' · Вручную '+hoursText(manual);
+        }
       }
       hoursPanel.append(infoRow(label, hoursText(value), hint));
     }
@@ -902,6 +942,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     el('stMonthValue').textContent = new Intl.DateTimeFormat('ru-RU', {month:'short', year:'numeric'})
       .format(monthDate).replace(/\s*г\.$/, '');
     oldCalendar.hidden = official;
+    dayCard.hidden=official;
     el('stReferenceSchedule').hidden = !official;
     el('stJournalMount').hidden = official;
     el('stReferenceJournal').hidden = !official;

@@ -498,3 +498,21 @@ body.st-redesign[data-salary-mode=payroll]{--bg:#202C3A;--card:#2B3A4B;--accent:
 #stFrame .sc-cell[data-tone] .st-day-mark[data-overtime],#stFrame .sc-cell .st-day-mark.st-day-extra{background:var(--overtime)!important;color:var(--ink-overtime)!important}
 #stFrame .sc-cell[data-tone] .st-day-mark.st-day-used{background:var(--compUse)!important;color:var(--ink-compUse)!important}
 #stFrame .sc-cell .st-day-mark span{white-space:normal;line-height:1.08;color:inherit}
+#stAsk{width:min(92vw,420px);border-radius:20px;padding:20px}
+#stAsk p{white-space:pre-line;line-height:1.55}
+#stAsk .actions{display:flex;gap:8px;flex-wrap:wrap}
+#stToast{position:fixed;inset:auto 12px calc(88px + env(safe-area-inset-bottom));background:var(--accent);color:#091d29;padding:14px;z-index:9999;border-radius:14px}
+#stFrame .sc-cell[data-tone] .st-day-mark{justify-content:center;text-align:center}
+#stFrame #salaryCompare thead{position:sticky;top:0;z-index:2;background:var(--card)}
+#stFrame #scMonth{display:none}
+#stFrame .st-rest-note{font-size:.8rem;color:var(--muted);margin:10px 0}
+#stFrame .st-selected summary{display:block;text-align:center;padding:11px;background:var(--st-active);border-radius:10px;margin-top:8px;cursor:pointer}
+#stFrame .st-selected #scTypes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#stFrame .st-selected #scTypes button{white-space:normal}
+#stFrame #scGrid button.sc-cell,#stFrame .st-reference-grid button.sc-cell{min-height:clamp(49px,14vw,64px)}
+#stFrame .sc-cell[data-rest=off]>span:last-child{text-align:center;font-size:.74rem;margin:auto 0}
+#stFrame .sc-cell[data-rest=weekend],#stFrame .sc-cell[data-rest=compEarn]{padding-bottom:7px!important}
+body.st-redesign dialog:is(#stAsk,#salaryImportDialog,#scQuick,#scEdit,#scVacationDialog){background:var(--card)!important;color:var(--text)!important;border:1px solid var(--line);border-radius:18px}
+#stAsk::backdrop{background:#020911bf}
+#stAsk button{background:var(--bg);color:var(--text);min-height:44px}
+#stAsk .primary{background:var(--st-active);color:var(--accent)}

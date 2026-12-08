@@ -1,10 +1,10 @@
 const PREFIX = 'salarytracker-pwa-';
 const SCOPE = self.registration.scope;
-const CACHE = PREFIX + 'v33:' + SCOPE;
+const CACHE = PREFIX + 'v34:' + SCOPE;
 const INDEX = new URL('./index.html', SCOPE).href;
 const ASSETS = [
-  './', './index.html', './manifest.webmanifest', './tariff_patch.js?v=33', './month_archive.js?v=33',
-  './night_patch.js?v=33', './redesign.js?v=33', './redesign.css?v=33',
+  './', './index.html', './manifest.webmanifest', './tariff_patch.js?v=34', './month_archive.js?v=34',
+  './night_patch.js?v=34', './redesign.js?v=34', './redesign.css?v=34',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 
@@ -16,6 +16,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
+    await self.clients.claim();
     for (const key of await caches.keys()) {
       if (!key.startsWith(PREFIX) || key === CACHE) continue;
       if (key.endsWith(':' + SCOPE)) {
@@ -34,7 +35,6 @@ self.addEventListener('activate', event => {
         if (requests.length && requests.every(owned)) await caches.delete(key);
       }
     }
-    await self.clients.claim();
   })());
 });
 
@@ -44,15 +44,13 @@ self.addEventListener('fetch', event => {
   if (request.mode === 'navigate') {
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);
-      try {
-        const response = await fetch(request);
-        if (response.ok && response.headers.get('content-type')?.includes('text/html')) {
-          await cache.put(INDEX, response.clone());
-        }
-        return response;
-      } catch (_) {
-        return await cache.match(INDEX) || Response.error();
+      // Serve this worker's shell together with its own versioned assets.
+      const url = new URL(request.url);
+      if (url.pathname === new URL(SCOPE).pathname || url.pathname === new URL(INDEX).pathname) {
+        const shell = await cache.match(INDEX);
+        if (shell) return shell;
       }
+      return fetch(request);
     })());
     return;
   }

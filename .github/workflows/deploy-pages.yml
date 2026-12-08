@@ -45,15 +45,15 @@ jobs:
           s=p.read_text(encoding='utf-8')
           inserts=[]
           if './tariff_patch.js' not in s:
-              inserts.append('<script src="./tariff_patch.js?v=33"></script>')
+              inserts.append('<script src="./tariff_patch.js?v=34"></script>')
           if './month_archive.js' not in s:
-              inserts.append('<script src="./month_archive.js?v=33"></script>')
+              inserts.append('<script src="./month_archive.js?v=34"></script>')
           if './night_patch.js' not in s:
-              inserts.append('<script src="./night_patch.js?v=33"></script>')
+              inserts.append('<script src="./night_patch.js?v=34"></script>')
           if './redesign.js' not in s:
-              inserts.append('<script src="./redesign.js?v=33"></script>')
+              inserts.append('<script src="./redesign.js?v=34"></script>')
           if './redesign.css' not in s:
-              s = s.replace('</head>', '<link rel="stylesheet" href="./redesign.css?v=33">\n</head>', 1)
+              s = s.replace('</head>', '<link rel="stylesheet" href="./redesign.css?v=34">\n</head>', 1)
           if inserts and '</body>' in s:
               s=s.replace('</body>', '\n'.join(inserts)+'\n</body>', 1)
               p.write_text(s, encoding='utf-8')

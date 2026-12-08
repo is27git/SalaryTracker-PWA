@@ -489,6 +489,10 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     }
     return {hours: round2(hours), nights: nightDates.length, nightDates};
   }
+  window.salaryShiftDetails = (month,date) => types(month,date).map(k=>{
+    const [,label,time,paid]=kinds[k];
+    return label+' · '+time+(k==='night'?' (+1 день)':'')+' · По графику '+qty(paid)+' ч'+(k==='night'?' · Ночные 7,5 ч':'');
+  });
   window.salaryShiftTotals = totals;
   const extraBank = 'overtimeComp';
   typeLabels[extraBank] = 'Сверхурочные — за отгул';
@@ -543,7 +547,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
   let pendingId = null;
   let extraEditId = null;
   function isExtra(entry) { return Object.hasOwn(categories,entry.type); }
-  function saveExclusiveExtra(month, data, id) {
+  async function saveExclusiveExtra(month, data, id) {
     const previous=month.entries.find(e=>e.id===id);
     if(data.type==='compUse'){
       const old=previous?.type==='compUse'?previous:null;
@@ -554,7 +558,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     }
     if(previous?.type==='compUse')id=null;
     const others = month.entries.filter(e => e.date === data.date && isExtra(e) && e.id !== id);
-    if (others.length && !confirm('На эту дату уже есть дополнительный выход. Заменить его выбранным вариантом?')) return false;
+    if (others.length && !await window.stAsk('На эту дату уже есть дополнительный выход. Заменить его выбранным вариантом?')) return false;
     const old = month.entries.find(e => e.id === id);
     const entry = {...old,...data,id:old?.id || Date.now().toString(36)+Math.random().toString(36).slice(2,7),
       createdAt:old?.createdAt || new Date().toISOString()};
@@ -565,12 +569,12 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     saveApp();return true;
   }
   // The original journal button captured its handler at startup.
-  el('addEntryBtn').addEventListener('click', event => {
+  el('addEntryBtn').addEventListener('click', async event => {
     if (!Object.hasOwn(categories,el('entryType').value)) return;
     event.stopImmediatePropagation();
     const data = validateEntry();
     if (!data) return;
-    if (saveExclusiveExtra(ensureMonth(currentMonth),data,editingId)) {
+    if (await saveExclusiveExtra(ensureMonth(currentMonth),data,editingId)) {
       resetEntryForm();render();
     }
   },true);
@@ -589,8 +593,8 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
       if (entry.comment) text.textContent += ' · ' + entry.comment;
       const remove=document.createElement('button');
       remove.type='button';remove.textContent='Удалить';remove.className='sc-delete';
-      remove.onclick=()=>{
-        if(!confirm('Удалить '+label+' за '+date+'?'))return;
+      remove.onclick=async()=>{
+        if(!await window.stAsk('Удалить '+label+' за '+date+'?'))return;
         month.entries=month.entries.filter(e=>e.id!==entry.id);
         saveApp();quick.close();render();
       };
@@ -644,8 +648,8 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Удалить';
-      remove.onclick = () => {
-        if (!confirm('Удалить незавершённый выход?')) return;
+      remove.onclick = async () => {
+        if (!await window.stAsk('Удалить незавершённый выход?')) return;
         month.pendingWork = pendingList(month).filter(p => p.id !== item.id);
         saveApp();render();
       };
@@ -762,7 +766,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
   el('scCancel').onclick = ()=>quick.close();
   el('scConfigure').onclick = ()=>{quick.close();editShift(workDate);};
   el('scVacationQuick').onclick=()=>{quick.close();openVacation(workDate);};
-  quick.querySelector('form').onsubmit = event=>{
+  quick.querySelector('form').onsubmit = async event=>{
     event.preventDefault();
     const clocks = ['scFrom','scTo'].map(id => normalizeClockValue(el(id).value));
     if (!clocks.every(value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value))) {
@@ -777,7 +781,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     if (pendingId && !pendingList(work).some(p => p.id === pendingId)) return;
     const data={date:workDate,type:el('scQuickType').value,start:el('scFrom').value,end:el('scTo').value,
       actualHours:actual,paidHours:credit,comment:work.entries.find(e=>e.id===extraEditId)?.comment||''};
-    if(saveExclusiveExtra(work,data,extraEditId)){
+    if(await saveExclusiveExtra(work,data,extraEditId)){
       quick.close();render();
     }
   };
@@ -812,11 +816,11 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     if(pattern==='22')return offset%4<2?'day':null;
     const phase=offset%8;return phase<2?'day':phase<4?'night':null;
   }
-  el('scApply').onclick=()=>{
+  el('scApply').onclick=async()=>{
     const month=ensureMonth(currentMonth),schedule={...scheduled(month)};
     const [year,m,first]=selected.split('-').map(Number);
     const last=new Date(year,m,0).getDate();
-    if(Object.keys(schedule).some(date=>date>=selected)&&!confirm('Заменить расставленные смены с '+selected+' до конца месяца?'))return;
+    if(Object.keys(schedule).some(date=>date>=selected)&&!await window.stAsk('Заменить расставленные смены с '+selected+' до конца месяца?'))return;
     for(let day=first;day<=last;day++){
       const date=currentMonth+'-'+String(day).padStart(2,'0');
       const kind=cycleShift(el('scCycle').value,day-first,new Date(year,m-1,day).getDay());
@@ -894,7 +898,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
   function draw() {
     const month = ensureMonth(currentMonth);
     if (!selected.startsWith(currentMonth+'-')) selected = currentMonth+'-01';
-    const stamp = JSON.stringify([currentMonth,selected,scheduled(month),month.scheduledDaysOff,vacationDates(month),month.useShiftCalendar,(month.entries||[]).map(e=>[e.date,e.type,e.paidHours])]);
+    const stamp = JSON.stringify([currentMonth,selected,scheduled(month),month.scheduledDaysOff,vacationDates(month),month.useShiftCalendar,(month.entries||[]).map(e=>[e.date,e.type,e.start,e.end,e.actualHours,e.paidHours])]);
     if (stamp === snapshot && drawnMonth === month) return;
     drawnMonth = month;
     snapshot = stamp;

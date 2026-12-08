@@ -32,7 +32,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     ['Часы', 'h', [
       ['baseHours', 'Обычные тарифные часы'], ['totalHours', 'Тарифные с выходными'],
       ['weekendHours', 'Выходные'], ['overtimeHours', 'Сверхурочные'],
-      ['nightHours', 'Ночные'], ['holidayHours', 'Праздничные'],
+      ['nightHours', 'Ночные'], ['holidayHours', 'Праздничные часы'],
     ]],
     ['Параметры', '%', [
       ['hourlyRate', 'Часовой тариф', 'money'], ['grade', 'Разряд', 'text'],
@@ -44,9 +44,9 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     ['Начисления', 'money', [
       ['basePay', 'Оплата по тарифу'], ['timePremium', 'Премия повременщикам'],
       ['districtPay', 'Районный коэффициент'], ['weekendPay', 'Оплата выходных'],
-      ['holidayBonus', 'Праздничные'], ['overtimeBase', 'Основная оплата сверхурочных'],
+      ['holidayBonus', 'Начисление за праздники'], ['overtimeBase', 'Основная оплата сверхурочных'],
       ['overtimeExtra', 'Доплата за сверхурочные'], ['overtimeStim', 'Стимулирующие сверхурочные'],
-      ['nightPay', 'Ночные'], ['btkPay', 'БТК'], ['shopPremium', 'Общецеховая премия'],
+      ['nightPay', 'Ночные'], ['btkPay', 'БТК'], ['shopPremium', '400 · Общецеховая премия'],
       ['mealSubsidy', 'Дотация на питание'], ['otherIncome', 'Прочие начисления'],
     ]],
     ['Удержания и итоги', 'money', [
@@ -777,6 +777,14 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     function showChecks(values) {
       const panel = el('sheetChecks');
       panel.replaceChildren();
+      const [year,month]=sheetKey.split('-').map(Number);
+      for(const [id,record] of Object.entries(values)){
+        if(fields.get(id)?.unit!=='h'||record.value<=new Date(year,month,0).getDate()*24)continue;
+        const warning=document.createElement('p');
+        warning.textContent='⚠ '+fields.get(id).title+' · больше часов, чем в месяце. Проверьте, не введена ли сумма в рублях. Значение сохранено.';
+        warning.style.color='#F4C77D';
+        panel.append(warning);
+      }
       const officialValue = id => values[id]?.source === 'official' ? values[id].value : undefined;
       function check(title, ids, target, sign) {
         const known = ids.filter(id => officialValue(id) !== undefined);
@@ -1060,7 +1068,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
         el('salaryOfficialFields').querySelector('details').open = true;
       } catch (error) { status.textContent = error.message; }
     };
-    el('salaryPayrollCopy').onclick = () => {
+    el('salaryPayrollCopy').onclick = async () => {
       try {
         const fact = calculatedFields('actual', sheetKey);
         const applicable = Object.entries(fact).filter(([id, value]) => value != null
@@ -1068,7 +1076,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
         if (!applicable.length) { status.textContent = 'За этот месяц нет данных Факта.'; return; }
         const db = payrollBase(), month = db.months[sheetKey] ?? {values: {}};
         if (applicable.some(([id]) => own(month.values, id))
-          && !confirm('Заменить заполненные поля, которые есть в Факте? Скопированные значения станут предварительными.')) return;
+          && !await window.stAsk('Заменить заполненные поля, которые есть в Факте? Скопированные значения станут предварительными.')) return;
         for (const [id, value] of applicable) {
           const retained = fields.get(id).unit === 'money' ? round2(value) : value;
           month.values[id] = {value: officialValue(id, retained), source: 'draft'};
@@ -1077,8 +1085,8 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
         savePayroll(db);
       } catch (error) { status.textContent = error.message; }
     };
-    el('salaryPayrollConfirm').onclick = () => {
-      if (!confirm('Подтвердить все предварительные значения как сверенные с расчётным листком?')) return;
+    el('salaryPayrollConfirm').onclick = async () => {
+      if (!await window.stAsk('Подтвердить все предварительные значения как сверенные с расчётным листком?')) return;
       try {
         const db = payrollBase();
         for (const record of Object.values(db.months[sheetKey].values)) record.source = 'official';
@@ -1154,8 +1162,8 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     el('monthArchiveSave').onclick = exportMonth;
     el('monthArchiveOpen').onclick = importButton;
     el('monthArchiveSaveAll').onclick = exportAll;
-    el('salaryRestoreImportBackup').onclick = () => {
-      if (!confirm('Восстановить все режимы из копии перед импортом? Текущее состояние станет новой резервной копией.')) return;
+    el('salaryRestoreImportBackup').onclick = async () => {
+      if (!await window.stAsk('Восстановить все режимы из копии перед импортом? Текущее состояние станет новой резервной копией.')) return;
       try { transaction(savedRaw()); location.reload(); }
       catch (error) { alert(error.message); }
     };
