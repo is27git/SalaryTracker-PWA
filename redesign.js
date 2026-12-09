@@ -402,6 +402,88 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     el(id).textContent = text;
     nativeControls.append(el(id));
   }
+  const manage=document.createElement('dialog');
+  manage.id='manageMonth';
+  manage.innerHTML='<h2>Управление месяцем</h2><p></p><select aria-label="Объём сброса"><option value="journal">Только журнал</option><option value="schedule">График и журнал</option><option value="full">Весь месяц</option></select><p></p><button>Отмена</button><button>Проверить и сбросить</button>';
+  document.body.append(manage);
+  const scope=manage.querySelector('select');
+  const resetButton=el('resetMonthBtn');
+  resetButton.removeEventListener('click',resetMonth);
+  resetButton.textContent='Управление месяцем';
+  const shortcut=el('openArchive').cloneNode(true);
+  shortcut.id='manageShortcut';shortcut.querySelector('span').textContent=resetButton.textContent;
+  el('openArchive').after(shortcut);
+  shortcut.onclick=resetButton.onclick=()=>{
+    const {mode,month,calculationMode}=window.salaryArchive.readView();
+    const selection={mode,calculationMode,month};
+    const name={actual:'Факт',plan:'План',payroll:'Расчётка'}[mode]+' · '+monthTitle(month);
+    const [heading,description]=manage.querySelectorAll('p');
+    heading.textContent=name;
+    scope.disabled=mode==='payroll';scope.value=scope.disabled?'full':'journal';
+    scope.onchange=()=>description.textContent=(scope.disabled?'Будут удалены все официальные и предварительные значения. План и Факт сохранятся.':
+      'Удаляются журнал и незавершённые выходы. '+(scope.value==='journal'?'График, отпуск и параметры сохранятся.':scope.value==='schedule'?'Удаляются смены, выходные и отпуск. Параметры сохранятся.':'Стираются график, отпуск, ручные часы, питание, выплаты и начальный банк. Останутся общие пресеты.')+
+      ' Изменятся расчёт и остаток банка. При переходе в План действует синхронизация графика из Факта.')+' Перед сбросом будет заменена копия перед импортом. Восстановление вернёт все базы на этот момент.';
+    scope.onchange();
+    const [cancel,submit]=manage.querySelectorAll('button');
+    cancel.onclick=()=>manage.close();
+    submit.onclick=async()=>{
+      const kind=scope.value;
+      if(!await window.stAsk(name+' · '+scope.selectedOptions[0].textContent+'\n'+description.textContent,'Сбросить данные месяца?','Сбросить'))return;
+      try{window.salaryArchive.resetSelected(kind,selection);}catch(error){heading.textContent=name+' · '+error.message;}
+    };
+    manage.showModal();
+  };
+  function link(id,label,path){
+    const button=el('openArchive').cloneNode(true);
+    button.id=id;button.querySelector('span').textContent=label;
+    button.querySelector('svg').innerHTML='<path d="'+path+'"/>';
+    el('openAbout').before(button);
+    return button;
+  }
+  const labButton=link('openLab','Тестовый полигон','M9 3h6m-5 0v7L4 20h16l-6-10V3M8 14h8');
+  const lab=document.createElement('dialog');
+  lab.id='labDialog';
+  lab.innerHTML='<h2>Тестовый полигон</h2><p>Учебные данные хранятся отдельно. Импорт, экспорт, обновления и нативные копии доступны только в рабочем режиме.</p>';
+  document.body.append(lab);
+  function action(parent,label,fn){
+    const btn=document.createElement('button');btn.type='button';btn.textContent=label;btn.onclick=fn;parent.append(btn);return btn;
+  }
+  const switchLab=()=>{try{salaryLab.switch();}catch{window.stToast('Не удалось переключить хранилище');}};
+  labButton.onclick=()=>lab.showModal();
+  action(lab,salaryLab.active?'Вернуться к рабочим данным':'Войти в полигон',switchLab);
+  if(salaryLab.active){
+    document.body.classList.add('in-lab');
+    const strip=document.createElement('aside');strip.id='labStrip';
+    strip.innerHTML=icon('gear')+' Тестовый полигон';
+    action(strip,'Выход',switchLab);document.body.prepend(strip);
+    for(const id of ['monthArchiveOpen','monthArchiveSaveAll','monthArchiveSave','importBtn','exportBtn','importFile','checkApkUpdates','openBackups','openUpdates','printBtn','stPrintOfficial']){
+      const node=el(id);if(node){node.disabled=true;node.style.setProperty('display','none','important');}
+    }
+    const presets=['Пустой месяц','График 4/4','Ночи и отгулы','Основные события','Сверка с расчёткой'];
+    function scenario(i){
+      const key=browserMonth(),m=makeMonth(),day=n=>key+'-'+String(n).padStart(2,'0');
+      Object.assign(m,{useShiftCalendar:true,shiftCalendar:{},scheduledDaysOff:{}});
+      const limit=new Date(+key.slice(0,4),+key.slice(5),0).getDate();
+      if(i)for(let n=1;n<=limit;n++){
+        const pos=(n-1)%8;
+        if(pos<4)m.shiftCalendar[day(n)]=[pos<2?'day':'night'];else m.scheduledDaysOff[day(n)]=true;
+      }
+      const add=(n,type,start,end)=>{const h=durationHours(start,end);m.entries.push({id:'lab-'+n,date:day(n),type,start,end,actualHours:h,paidHours:h,comment:'Учебный пример'});};
+      if(i>=2){add(3,'compUse','01:00','03:00');m.params.compStartBalance=6;}
+      if(i>=3){
+        add(1,'overtime','20:00','00:02');add(5,'weekend','10:00','16:00');add(6,'compEarn','11:00','15:00');
+        add(9,'overtimeComp','20:00','22:00');m.vacationDates={[day(10)]:true};
+      }
+      const db={version:8,currentMonth:key,months:{[key]:m},presets:{gradeRates:{4:111.68},servicePcts:{4:40}}};
+      const data={[APP_KEY]:JSON.stringify(db)};
+      if(i===4)data.salaryTrackerPayrollV1=JSON.stringify({version:1,months:{[key]:{values:{gross:{value:45678,source:'official'},nightHours:{value:12,source:'official'}}}}});
+      return data;
+    }
+    [...presets,'Сбросить полигон'].forEach((label,i)=>action(lab,label,async()=>{
+      if(await window.stAsk('Все данные полигона будут заменены. Рабочие данные сохранятся.',label,i===5?'Сбросить':'Загрузить'))salaryLab.seed(i===5?{}:scenario(i));
+    }));
+  }
+  action(lab,'Закрыть',()=>lab.close());
   const printOfficial = document.createElement('button');
   printOfficial.type = 'button';
   printOfficial.id = 'stPrintOfficial';
@@ -608,6 +690,8 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       const night=e.start && e.end ? window.salaryNightInterval?.(e.start,e.end)||0 : 0;
       line.textContent=name+(e.start && e.end?' · '+eventInterval(e)+' · '+Math.round(e.actualHours*60)+' мин · '+(['compEarn','compUse','overtimeComp'].includes(e.type)?'Банк':'К оплате')+' '+hoursText(e.paidHours)+(night?' · Ночные '+Math.round(night*60)+' мин':''):'');
       dayInfo.append(line);
+      const conflict=window.salaryLeaveProblem(month,e,e.id);
+      if(conflict)line.append(' ⚠ '+conflict+' Запись сохранена без изменений.');
     }
   }
   function calendarCell(button, month, date) {

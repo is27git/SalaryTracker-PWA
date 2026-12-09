@@ -546,10 +546,39 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
   const recordLabels={...categories,compUse:typeLabels.compUse||'Отгул — использован'};
   let pendingId = null;
   let extraEditId = null;
+  // Entries belong to the shift's start date. Morning times are next-day offsets.
+  function leaveProblem(month,e,id) {
+    if(e.type!=='compUse')return '';
+    const shifts=types(month,e.date);
+    if(!shifts.length)return 'Нет штатной смены. Сначала укажите смену в графике.';
+    const minute=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+    function span(row){
+      if(![row.start,row.end].every(v=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)))return null;
+      const a=minute(row.start),b=minute(row.end);
+      if(a===b)return null;
+      const offset=a<420?1440:0;
+      return [a+offset,b+offset+(b<a?1440:0)];
+    }
+    const bounds=shifts.map(k=>kinds[k][2]);
+    const interval=span(e);
+    if(!interval||!bounds.some(t=>{
+      const [a,b]=t.split('–').map(minute);
+      return interval[0]>=a&&interval[1]<=b+(b<a?1440:0);
+    }))return 'Укажите отгул целиком в пределах смены '+bounds.join(', ')+'. Время после полуночи относится к дате начала ночной смены.';
+    if((month.entries||[]).some(row=>{
+      if(row.type!=='compUse'||row.date!==e.date||row===e||(id&&row.id===id))return false;
+      const other=span(row);
+      return other&&interval[0]<other[1]&&other[0]<interval[1];
+    }))return 'Этот интервал уже занят другим отгулом. Проверьте журнал.';
+    return '';
+  }
+  window.salaryLeaveProblem=leaveProblem;
   function isExtra(entry) { return Object.hasOwn(categories,entry.type); }
   async function saveExclusiveExtra(month, data, id) {
     const previous=month.entries.find(e=>e.id===id);
     if(data.type==='compUse'){
+      const issue=leaveProblem(month,data,id);
+      if(issue){el('scCredit').textContent=issue;return false;}
       const old=previous?.type==='compUse'?previous:null;
       month.entries=month.entries.filter(e=>e.id!==old?.id);
       month.entries.push({...old,...data,id:old?.id||Date.now().toString(36)+Math.random().toString(36).slice(2,7),createdAt:old?.createdAt||new Date().toISOString()});
@@ -1012,6 +1041,17 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     if(shift.slice(0,7)!==currentMonth){alert('Эта ночь относится к '+monthTitle(shift.slice(0,7))+'. Открой этот месяц и выбери смену '+shift+'.');return null;}
     input.value=shift;
     try{return validateBeforeCalendar();}finally{input.value=picked;}
+  };
+  const validateDated=validateEntry;
+  validateEntry=function(){
+    const row=validateDated();
+    if(!row)return row;
+    const issue=leaveProblem(app.months[currentMonth],row,editingId);
+    if(!issue)return row;
+    el('durationNote').textContent=issue;
+    el('durationNote').setAttribute('role','alert');
+    if(el('stEntryPreview'))el('stEntryPreview').textContent=issue;
+    return null;
   };
   grid.addEventListener('click',()=>{dateMode.value='shift';});
   const editBeforeCalendar=editEntry;

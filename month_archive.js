@@ -347,6 +347,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     const previous = rawSnapshot();
     // If the copy cannot be written, no database writes have started.
     localStorage.setItem(BACKUP, JSON.stringify(previous));
+    requireValue(JSON.stringify(savedRaw())===JSON.stringify(previous),'Не удалось проверить копию. Сброс отменён.');
     localStorage.setItem(PENDING, '1');
     try {
       for (const key of KEYS) if (own(writes, key)) writeRaw(key, writes[key]);
@@ -443,6 +444,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
   }
 
   function saveFile(name, data) {
+    if(window.salaryLab?.active)return;
     const text = JSON.stringify(data, null, 2);
     if (window.AndroidBridge?.saveTextFile) {
       window.AndroidBridge.saveTextFile(name, text);
@@ -464,8 +466,28 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
 
   window.salaryArchive = {
     snapshot,
+    resetSelected(kind,selection){
+      requireValue(JSON.stringify(selection)===JSON.stringify(liveSelection()),'Изменился выбранный месяц');
+      const {mode,month}=selection;
+      const key={actual:APP_KEY,plan:PLAN,payroll:PAYROLL}[mode];
+      const db=read(key),m=db?.months?.[month];
+      requireValue(m&&['journal','schedule','full'].includes(kind),'Нет сохранённых данных для сброса');
+      if(mode==='payroll'){
+        requireValue(kind==='full','Для Расчётки доступен только полный сброс');
+        delete db.months[month];
+      }else if(kind==='full'){
+        db.months[month]=makeMonth();
+      }else{
+        m.entries=[];delete m.pendingWork;
+        if(kind==='schedule'){
+          m.shiftCalendar={};m.scheduledDaysOff={};m.vacationDates={};
+        }
+      }
+      transaction({[key]:JSON.stringify(db)});
+      location.reload();
+    },
     previewNative: input => prepareNative(input).message,
-    restoreNative: input => { transaction(prepareNative(input).result); return true; },
+    restoreNative: input => { if(window.salaryLab?.active)return false; transaction(prepareNative(input).result); return true; },
     install,
     readView() {
       const selected = liveSelection();
@@ -1120,6 +1142,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     }
     const startImport = async event => {
       event.stopImmediatePropagation();
+      if(window.salaryLab?.active)return;
       const file = event.target.files?.[0];
       event.target.value = '';
       if (!file) return;
