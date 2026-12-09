@@ -564,10 +564,44 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
       const first=work[0][0],last=work[work.length-1][1];
       if(start<first||end>last)continue;
       const minutes=work.reduce((total,[a,b])=>total+Math.max(0,Math.min(end,b)-Math.max(start,a)),0);
-      return {minutes,hours:start===first&&end===last?norm:minutes/60,actual:(end-start)/60};
+      return {kind,minutes,hours:start===first&&end===last?norm:minutes/60,actual:(end-start)/60};
     }
     return null;
   }
+  // The shift recorded on explicit save keeps archive reads independent of today's calendar.
+  const aggregateBeforeLeave=aggregate;
+  aggregate=function(entries){
+    const totals=aggregateBeforeLeave(entries);
+    const groups=new Map();
+    let legacy=0;
+    for(const entry of entries){
+      if(entry.type!=='compUse')continue;
+      const span=leaveSpan(entry),kind=entry.leaveShiftV1;
+      if(!Object.hasOwn(kinds,kind)||!span){legacy+=entryContribution(entry).compUsed;continue;}
+      const key=entry.date+'/'+kind;
+      if(!groups.has(key))groups.set(key,{kind,parts:[]});
+      groups.get(key).parts.push(span);
+    }
+    if(!groups.size)return totals;
+    let usedMinutes=0;
+    for(const {kind,parts} of groups.values()){
+      const [,,,norm,work]=kinds[kind];
+      parts.sort((a,b)=>a[0]-b[0]);
+      let covered=0;
+      for(const [a,b] of work){
+        let cursor=a;
+        for(const [start,end] of parts){
+          const right=Math.min(b,end);
+          covered+=Math.max(0,right-Math.max(cursor,start));
+          cursor=Math.max(cursor,right);
+        }
+      }
+      const scheduled=work.reduce((sum,[a,b])=>sum+b-a,0);
+      usedMinutes+=covered===scheduled?Math.round(norm*60):covered;
+    }
+    totals.compUsed=legacy+usedMinutes/60;
+    return totals;
+  };
   function leaveProblem(month,e,id) {
     if(e.type!=='compUse')return '';
     const shifts=types(month,e.date);
@@ -597,7 +631,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
       if(issue){el('scCredit').textContent=issue;return false;}
       const debit=leaveDebit(month,data);
       data.actualHours=debit.actual;
-      data.paidHours=debit.hours;
+      data.paidHours=debit.hours;data.leaveShiftV1=debit.kind;
       const old=previous?.type==='compUse'?previous:null;
       month.entries=month.entries.filter(e=>e.id!==old?.id);
       month.entries.push({...old,...data,id:old?.id||Date.now().toString(36)+Math.random().toString(36).slice(2,7),createdAt:old?.createdAt||new Date().toISOString()});
@@ -1109,7 +1143,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     if(!issue){
       if(row.type==='compUse'){
         const debit=leaveDebit(app.months[currentMonth],row);
-        row.actualHours=debit.actual;row.paidHours=debit.hours;
+        row.actualHours=debit.actual;row.paidHours=debit.hours;row.leaveShiftV1=debit.kind;
       }
       return row;
     }
