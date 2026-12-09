@@ -634,3 +634,5 @@ body[data-theme] #stFrame #sheetChecks p{color:var(--text)!important}
 body[data-theme] #stFrame #stToolsMount #resetMonthBtn{border-color:var(--warning)!important}
 body[data-theme] #stFrame .st-header .st-icon-button{min-width:48px!important}
 }
+
+body.st-redesign[data-theme] dialog[id] #rcThemes button[data-scheme] small{color:inherit!important}

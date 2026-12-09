@@ -763,6 +763,10 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     el('scSaveStart').hidden=used;el('scPendingHint').hidden=used;
     const bank = ['compEarn', extraBank].includes(el('scQuickType').value);
     el('scCredit').textContent = actual ? 'Факт: '+qty(actual)+' ч · '+(used?'Списать из банка: ':bank?'В банк: ':'К оплате: ')+qty(credit)+' ч' : 'Укажи время начала и окончания.';
+    if(used&&actual){
+      const issue=leaveProblem(ensureMonth(workMonth),{type:'compUse',date:workDate,start:normalizeClockValue(el('scFrom').value),end:normalizeClockValue(el('scTo').value)},extraEditId);
+      if(issue)el('scCredit').textContent=issue;
+    }
   }
   function openWork(date) {
     pendingId = null;
