@@ -527,3 +527,94 @@ body #stFrame .sc-cell[data-tone] .st-day-number{color:inherit!important}
 #labStrip button{min-height:48px;width:auto;padding:6px 12px;background:var(--bg);color:var(--text)}
 body.in-lab{padding-top:calc(52px + env(safe-area-inset-top))!important}
 body[data-lab-error] #labStrip:before{content:'Не сохранено'}
+@media screen {
+body.st-redesign[data-theme]{background:var(--bg)!important;color:var(--page-ink)!important;font-variant-numeric:tabular-nums}
+#stFrame .st-header{padding-top:calc(5px + env(safe-area-inset-top,0px))}
+#stFrame .st-header,#stFrame .st-screen-title,#stFrame .st-rest-note,#stFrame .st-legend,#stFrame .st-header h1,#stFrame .st-screen-title h2,#stFrame .st-version{color:var(--page-ink)!important}
+body[data-theme] #stFrame :is(.card,.st-card,.st-stat,.st-link,.st-salary,.st-bottom,.st-compare-overview div,.st-record,.st-details,.st-info-row,.st-setting-fields,#salaryPayrollPanel,#salaryModes,#stMonth,.st-subnav,.st-box){
+ background:var(--card)!important;color:var(--text)!important;border-color:var(--line)!important}
+body[data-theme] #stFrame :is(.st-stat,.st-card,.st-record,.st-salary,.st-info-row,.st-details,.st-compare-overview,.st-link,.st-setting-fields) :is(span,b,small,p,strong,h3,td,label,summary):not(.sc-cell *,button *,[data-tone] *){color:inherit!important}
+body[data-theme] #stFrame :is(.st-link,.st-stat,.st-bottom button) svg{color:currentColor!important}
+body[data-theme] #stFrame :is(.st-link,.st-stat) svg:first-child{color:var(--accent)!important}
+body[data-theme] #stFrame :is(.st-link,.st-icon-button,.st-outline,.st-button,#salaryModes button,.st-subnav button,#monthPicker),body[data-theme] dialog button:not([data-hex]),body[data-theme] #stFrame .st-selected button{
+ appearance:none;box-shadow:none;background:var(--card)!important;color:var(--text)!important;border:1px solid var(--line)!important;border-radius:13px;min-height:48px;line-height:1.25;font-weight:650}
+body[data-theme] #stFrame :is(#salaryModes button[aria-pressed=true],.st-subnav button[aria-pressed=true],.st-bottom button[aria-current=page],.st-selected summary),body[data-theme] dialog button[aria-pressed=true]:not([data-hex]){
+ background:var(--st-active)!important;color:var(--on-active)!important;border-color:currentColor!important}
+body[data-theme] #stFrame :is(.st-button.st-primary,button.primary),body[data-theme] dialog button.primary{background:var(--accent)!important;color:var(--on-accent)!important}
+body[data-theme] #stFrame .st-bottom button:not([aria-current=page]){color:var(--text)!important;background:transparent!important}
+body[data-theme] :is(#stFrame,dialog) :is(input:not([type=checkbox],[type=radio],[type=color]),textarea,select){background:var(--bg)!important;color:var(--on-field)!important;border:1px solid var(--line)!important;border-radius:12px;min-height:46px;max-width:100%;min-width:0}
+body[data-theme] dialog[id]{box-sizing:border-box;width:min(94vw,440px);max-width:94vw;max-height:88dvh;overflow:auto;background:var(--card)!important;color:var(--text)!important;border:1px solid var(--line)!important;border-radius:20px;padding:16px;overscroll-behavior:contain}
+body[data-theme] dialog::backdrop{background:#020815a8}
+body[data-theme] dialog :is(h2,h3,label,small,summary,p,output,form){color:inherit}
+body[data-theme] dialog :is(h2,h3){font-size:1.18rem;line-height:1.25;margin:0 0 12px}
+body[data-theme] dialog button:not([data-hex]){padding:10px;font:inherit;cursor:pointer}
+body[data-theme] dialog:is(.rcPanel,#manageMonth,#labDialog)>:is(button,select){display:block;width:100%;margin:7px 0}
+body[data-theme] dialog [hidden]{display:none!important}
+body[data-theme] dialog button:active{transform:translateY(1px)}
+body[data-theme] :is(button,input,select):focus-visible{outline:3px solid currentColor;outline-offset:2px}
+body[data-theme] button:disabled{opacity:.6;cursor:not-allowed}
+body[data-theme] #stAsk.destructive button.primary{background:var(--warning)!important;color:var(--card)!important}
+#stPeriod .st-brand button{min-width:48px;min-height:48px}
+#stPeriod .period-grid button{padding:6px;min-width:0}
+#stAsk .actions,.rcFoot,.rcInput,#rcTabs,#rcThemes,#rcParts,#rcPreferences{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+.rcFoot{position:sticky;bottom:-16px;background:var(--card);padding:10px 0;z-index:2;grid-template-columns:1fr 1.5fr}
+#rcThemes button[data-scheme]{background:var(--sample,var(--bg))!important;color:var(--label,var(--on-field))!important;text-align:left;overflow-wrap:anywhere;border-left:7px solid var(--dot,var(--accent))!important;font-weight:700}
+#rcThemes button[aria-pressed=true]:before{content:'✓ '}
+#rcThemes small{display:block;font-size:.78rem;margin-top:3px}
+#rcPreview,#toneSample{border-radius:14px;padding:12px}
+#rcPreview p{margin:5px 0}
+#rcCorrection,#toneName{display:block;min-height:24px;font-size:.88rem}
+#rcParts button{overflow-wrap:anywhere}
+#calendarColors #tones{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+#calendarColors #tones button{appearance:none;box-shadow:none;border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0;font-size:20px}
+#calendarColors #tones button[aria-pressed=true]{outline:2px solid var(--text);outline-offset:1px}
+#toneSample{display:flex;align-items:center;gap:8px;margin:10px 0}
+#toneSample svg{width:24px;height:24px}
+#tonePicker,#toneHex,#rcPreferences select,#rcBase{width:100%;height:48px}
+#tonePicker{background:transparent;padding:0;border:0}
+#rcAuto{width:22px;height:22px;accent-color:var(--accent)}
+.rc-check{display:flex;align-items:center;gap:10px;min-height:48px}
+body[data-theme] #stFrame .sc-cell:not([data-tone]){background:var(--bg)!important;color:var(--on-field)!important}
+body[data-theme] #stFrame .sc-cell:not([data-tone]) .st-day-number{color:inherit!important}
+body[data-theme] #stFrame .sc-cell[data-tone]{background:var(--tile)!important;color:var(--ink)!important}
+body[data-theme] #stFrame .st-legend span svg{color:var(--page-accent)!important}
+body[data-theme] #stFrame .st-legend span{color:var(--page-ink)!important}
+body[data-theme] #stFrame .st-legend,body[data-theme] #stFrame .st-rest-note{font-size:.8rem}
+body[data-theme] #stFrame .st-salary-metrics .st-info-row b{white-space:nowrap;letter-spacing:-.02em}
+body[data-theme] #stFrame .st-record :is(.st-record-comment,.st-record-note){color:var(--text)!important}
+@media(max-width:360px){#calendarColors #tones{grid-template-columns:repeat(5,minmax(0,1fr))}body[data-theme] dialog button:not([data-hex]){font-size:.87rem;padding:7px}}
+}
+@media screen {
+body.st-redesign[data-theme] #stFrame :is(#stMonthLabel,#stMonthValue,.st-stat>span,.label,.label span,.hint,.mini,.mini b,.mini span,.row span,.row b,.journal-impact,.journal-impact span,#journalNetImpact,.weekend-result,.weekend-result span,.weekend-result b,#vacationPayment,#vacationPayment h3,#vacationPayHint,#mealManualLabel,.body label,.weekend-grid label,.st-setting-fields label,.st-setting-fields small,.st-setting-fields .small,.st-setting-fields span,.st-setting-fields summary,#stToolsMount label,#stToolsMount .small,#stToolsMount span,#stForecastMount label,#stForecastMount .small,#stForecastMount span,#stForecastMount b,#stToolsMount button,#stFrame .tiny-btn,.tiny-btn,#rememberGradeRateBtn,#rememberServicePctBtn,#resetMonthBtn){
+ background:var(--card)!important;color:var(--text)!important;border-color:var(--line)!important}
+body[data-theme] #stFrame button.tiny-btn svg{color:var(--text)!important}
+body[data-theme] #stFrame .sc-cell:not([data-tone]) .st-day-document{background:var(--card)!important;color:var(--text)!important}
+body.st-redesign[data-theme] dialog[id] :is(label,.label,.hint,.small,.label span,small,#entryHoursLabel,#durationNote){color:var(--text)!important}
+body[data-theme] #stFrame :is(#stToolsMount,.st-setting-fields) button:not(.sc-cell){min-height:48px;appearance:none;border:1px solid var(--line);border-radius:12px;box-shadow:none}
+body[data-theme] #stFrame #stMonthLabel{min-height:48px}
+body[data-theme] #stFrame .st-screens{padding-bottom:32px}
+body[data-theme] #stFrame .st-day-mark.st-day-used svg,body[data-theme] #stFrame .st-day-mark.st-day-extra svg{color:inherit!important}
+body[data-theme] #labStrip{background:var(--accent);color:var(--on-accent)}
+body[data-theme] #labStrip button{color:var(--on-field)}
+body.st-redesign[data-theme] #stFrame .st-setting-fields .label{flex-wrap:wrap}
+body.st-redesign[data-theme] #stFrame .st-setting-fields .label>*{max-width:100%;overflow-wrap:anywhere}
+body[data-theme] #stFrame .st-record-actions .tiny-btn{min-height:48px;min-width:48px}
+body[data-theme] dialog form{min-width:0}
+body[data-theme] dialog input{box-sizing:border-box}
+body[data-theme] dialog .actions{position:sticky;bottom:-16px;background:var(--card);padding-block:8px;z-index:1}
+}
+@media screen{
+body.st-redesign[data-theme] #stFrame #mealSettingsPanel label span{color:var(--text)!important}
+body[data-theme] #stFrame :is(#scTypes,#scEditChoices) button:before{color:currentColor!important}
+body[data-theme] #stFrame .sc-cell[data-tone] .st-day-mark.st-day-used{background:var(--compUse)!important;color:var(--ink-compUse)!important}
+body[data-theme] #stFrame .sc-cell[data-tone] .st-day-mark.st-day-extra{background:var(--overtime)!important;color:var(--ink-overtime)!important}
+body[data-theme] dialog[id] button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+body[data-theme] dialog#stAsk .actions button,.rcFoot button{white-space:normal;overflow-wrap:anywhere}
+body[data-theme] #stFrame #stSettingsButton{width:48px;height:48px}
+body[data-theme] #stFrame .st-salary .st-info-row{min-width:0}
+body[data-theme] #stFrame .st-salary-metrics .st-info-row b{font-size:clamp(.69rem,3.2vw,.98rem)}
+body[data-theme] #stFrame .st-day-mark{overflow-wrap:normal}
+body[data-theme] #stFrame .sc-cell .st-day-mark>span{overflow-wrap:anywhere}
+body[data-theme] #stFrame #stCalendarLegend{padding-bottom:18px}
+body[data-theme] dialog:not([id]){background:var(--card)!important;color:var(--text)!important;border-color:var(--line)!important;max-height:88dvh;overflow:auto}
+}

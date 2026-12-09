@@ -10,6 +10,15 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     if(el('stAsk'))return resolve(false);
     const d=document.createElement('dialog');
     d.id='stAsk';
+    message=message.replace(/(\d{4})-(\d{2})-(\d{2})/g,'$3.$2.$1');
+    if(action==='Продолжить'){
+      const verb=message.split(' ')[0];
+      if(['Удалить','Заменить','Восстановить','Подтвердить','Сбросить'].includes(verb)){
+        action=verb;title=verb+' данные?';
+        if(verb==='Удалить'){title='Удалить запись?';message+=' Изменятся журнал и связанные итоги.';}
+      }
+    }
+    d.classList.toggle('destructive',['Удалить','Заменить','Сбросить'].includes(action));
     d.setAttribute('aria-labelledby','stAskTitle');
     d.innerHTML='<form method="dialog"><h3 id="stAskTitle"></h3><p></p><div class="actions"><button value="cancel" autofocus>Отмена</button><button value="yes" class="primary"></button></div></form>';
     d.querySelector('h3').textContent=title;
@@ -185,7 +194,6 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     weekend:['За оплату','#18394B'],compEarn:['За отгул','#3C3728'],
     compUse:['Отгул','#F4C77D'],overtime:['Сверхурочные','#B9D7F2'],vacation:['Отпуск','#514325']
   };
-  const presets='C6DFA0 F4DD93 B8DFC7 B9D9F3 E9C9E1 E1E5EB 92C94D E5B94C 35C8AF 559CDB AA8DDE DB8C8C 24563E 103B4D 294C78 252D50 594064 6D4926 FFC4A8 B3EEFF 734A80 006B77 454F65 EAEAB0'.split(' ');
   let colors={};
   try {colors=JSON.parse(localStorage.getItem(colorKey)) || {};} catch {}
   function contrast(hex){
@@ -205,50 +213,226 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     document.body.style.setProperty('--rest','var(--off)');
   }
   applyColors();
-  const appearance=document.createElement('dialog');
-  appearance.id='appearance';
-  appearance.innerHTML=`<h2>Внешний вид</h2><select aria-label="Событие"></select>
-    <p id="toneSample"></p><div id="tones"></div>
-    <label>Свой цвет<input type="color"></label><label>HEX<input type="text" maxlength="7"></label>
-    <button>Применить</button><button>Вернуть стандартные цвета</button><button>Закрыть</button>`;
-  document.body.append(appearance);
-  const eventSelect=appearance.querySelector('select');
-  const [visual,hex]=appearance.querySelectorAll('input');
-  const [apply,reset,close]=appearance.querySelectorAll('button');
+  const shades=[["Слоновая кость", "#F3E9D2"], ["Ванильный", "#F4E6A2"], ["Сливочный", "#E8D6B5"], ["Песочный", "#DCC6A0"], ["Лимонный", "#F2EDB3"], ["Светлый шалфей", "#D0DCC2"], ["Фисташковый", "#DCE8B5"], ["Мятный", "#C5E7D7"], ["Аквамарин", "#BDE5E5"], ["Ледяной голубой", "#D4EAF4"], ["Небесный", "#C4DDF2"], ["Васильковый", "#B9C9EB"], ["Лавандовый", "#DDD4F1"], ["Сиреневый", "#E7CDEB"], ["Пыльная роза", "#E1BFCB"], ["Жемчужно-розовый", "#F0D8E0"], ["Персиковый", "#F5CFB6"], ["Абрикосовый", "#F0D1A4"], ["Коралловый пастельный", "#F1C0B9"], ["Серебристый", "#CED3DB"], ["Дымчатый", "#BFC9D1"], ["Лунный", "#E5E3ED"], ["Светлый графит", "#AEB8C4"], ["Туман", "#D8E0DB"], ["Светло-зелёный", "#C6DFA0"], ["Солнечный", "#F4DD93"], ["Мятно-зелёный", "#B8DFC7"], ["Голубой", "#B9D9F3"], ["Розовый", "#E9C9E1"], ["Светло-серый", "#E1E5EB"], ["Лаймовый", "#92C94D"], ["Золотистый", "#E5B94C"], ["Бирюзовый", "#35C8AF"], ["Синий", "#559CDB"], ["Фиолетовый", "#AA8DDE"], ["Приглушённый красный", "#DB8C8C"], ["Изумрудный", "#24563E"], ["Тёмно-бирюзовый", "#103B4D"], ["Стальной синий", "#294C78"], ["Ночной синий", "#252D50"], ["Сливовый", "#594064"], ["Кофейный", "#6D4926"], ["Нежный персик", "#FFC4A8"], ["Светлый циан", "#B3EEFF"], ["Орхидея", "#734A80"], ["Морская волна", "#006B77"], ["Графитовый", "#454F65"], ["Бледно-жёлтый", "#EAEAB0"]];
+  const schemes={"Original": ["Фирменная тёмная", "#09232F", "#103040", "#69E1CF", "#EDF5FB"], "Carbon": ["Нейтральная тёмная", "#1C2023", "#282C2F", "#91C9C4", "#E2E6E8"], "Nord": ["Скандинавская", "#2E3440", "#3B4252", "#88C0D0", "#ECEFF4"], "Dracula": ["Фиолетовая", "#282A36", "#343746", "#BD93F9", "#F8F8F2"], "Solarized Dark": ["Сине-зелёная", "#002B36", "#073642", "#9ED5C9", "#DBE3D8"], "OLED": ["Абсолютно чёрная", "#000000", "#161616", "#B5D9D4", "#E5E5E5"], "Mocha": ["Тёплая кофейная", "#292522", "#39322E", "#E4BB94", "#EEE4DB"], "Graphite": ["Мягкая графитовая", "#252F30", "#354143", "#A2D3C7", "#DDE6E4"], "Soft Light": ["Приглушённая светлая", "#C5D5D1", "#D5E1DD", "#245B53", "#233D39"], "Paper": ["Тёплая бумажная", "#D6CDBA", "#E4DCCB", "#505C43", "#393D30"]};
+  const variants={"Original": {"plan": ["#24223C", "#34324C", "#C5B9FF", "#514775", "#EDF5FB"], "payroll": ["#202C3A", "#2B3A4B", "#B9D7F2", "#405C76", "#EDF5FB"]}, "Graphite": {"plan": ["#302D39", "#403B4C", "#C6B9E4", "#504761", "#E5E0EC"], "payroll": ["#292F38", "#39414C", "#B4C7DD", "#45566A", "#E0E6EE"]}, "Soft Light": {"plan": ["#D0CADC", "#DDD8E7", "#594674", "#BFB3D4", "#393044"], "payroll": ["#C8D2DD", "#D7DFE8", "#385573", "#B4C4D7", "#2B3C50"]}, "Paper": {"plan": ["#D6CBD2", "#E2D9DF", "#755467", "#CDBAC8", "#45333F"], "payroll": ["#CCD0CF", "#DDE0DD", "#455E61", "#B7C7C7", "#303F40"]}};
+  const themeKey='salaryThemeV1';
+  const systemDark=matchMedia('(prefers-color-scheme: dark)');
+  const validHex=v=>/^#[0-9a-f]{6}$/i.test(v);
+  function luminosity(c){
+    return c.slice(1).match(/../g).reduce((s,x,i)=>{
+      const v=parseInt(x,16)/255;
+      return s+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    },.05);
+  }
+  function ratio(a,b){const x=luminosity(a),y=luminosity(b);return Math.max(x/y,y/x);}
+  const safe=(ink,bg,min=4.5)=>ratio(ink,bg)>=min?ink:contrast(bg);
+  function mix(a,b,t){
+    return '#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('');
+  }
+  const initialTheme={name:'Original',light:'Soft Light',dark:'Original',auto:false,base:'Original',custom:schemes.Original.slice(1)};
+  let theme=initialTheme;
+  try{
+    const saved=JSON.parse(localStorage.getItem(themeKey));
+    if(saved&&[saved.light,saved.dark,saved.base].every(n=>Object.hasOwn(schemes,n))&&
+      (saved.name==='Custom'||Object.hasOwn(schemes,saved.name))&&Array.isArray(saved.custom)&&saved.custom.length===4&&saved.custom.every(validHex))theme=saved;
+  }catch{}
+  function tokens(config,mode){
+    const name=config.auto?(systemDark.matches?config.dark:config.light):config.name;
+    const custom=name==='Custom';
+    let [bg,card,accent,text]=custom?config.custom:schemes[name].slice(1);
+    let active=name==='Original'?'#205665':mix(card,accent,.19);
+    if(mode==='plan'||mode==='payroll'){
+      const variant=variants[name]?.[mode];
+      if(variant)[bg,card,accent,active,text]=variant;
+      else{
+        const tint=mode==='plan'?'#C9B9F0':'#B4CEE9';
+        accent=custom?mix(accent,tint,.35):tint;
+        active=mix(card,accent,.18);
+      }
+    }
+    const ink=safe(text,card),highlight=safe(accent,card);
+    return {name,bg,card,active,ink,highlight,corrected:ink!==text||accent!==highlight||safe(text,bg)!==text,
+      vars:{bg,card,salary:card,'st-nav':card,'st-active':active,text:ink,'page-ink':safe(text,bg),
+        accent:highlight,'on-accent':contrast(highlight),'on-active':safe(text,active),
+        'on-field':safe(text,bg),'page-accent':safe(accent,bg),muted:safe(mix(card,ink,.74),card),
+        line:safe(mix(card,ink,.55),card,3),warning:safe('#F4C77D',card),danger:safe('#F4C77D',card)}};
+  }
+  function applyTheme(){
+    const body=document.body,t=tokens(theme,body.dataset.salaryMode);
+    for(const [k,v] of Object.entries(t.vars))body.style.setProperty('--'+k,v);
+    body.dataset.theme=t.name;
+    body.style.colorScheme=luminosity(t.bg)>.23?'light':'dark';
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content',t.bg);
+  }
+  applyTheme();
+  systemDark.addEventListener('change',()=>{applyTheme();if(themeDialog.open)showTheme();});
+  function panel(id,title){
+    const d=document.createElement('dialog');d.id=id;d.className='rcPanel';
+    d.innerHTML='<h2></h2>';d.firstChild.textContent=title;document.body.append(d);return d;
+  }
+  const appearance=panel('appearance','Внешний вид');
+  const themeDialog=panel('themeDialog','Тема приложения');
+  const calendarColors=panel('calendarColors','Цвета календаря');
+  el('openColors').onclick=()=>appearance.showModal();
+  action(appearance,'Тема приложения',openTheme);
+  action(appearance,'Цвета календаря',()=>openColor());
+  action(appearance,'Закрыть',()=>appearance.close());
+  themeDialog.insertAdjacentHTML('beforeend',`
+    <label class="rc-check"><input id="rcAuto" type="checkbox"> Как в системе</label>
+    <div id="rcPreferences"><label>Светлая<select id="rcLight"></select></label><label>Тёмная<select id="rcDark"></select></label></div>
+    <div id="rcThemes"></div><div id="rcCustom"><label>Основа<select id="rcBase"></select></label><div id="rcParts"></div></div>
+    <section id="rcPreview"><b></b><p></p><strong>Факт · График</strong></section><small id="rcCorrection" role="status"></small>
+    <div class="rcFoot"><button>Отмена</button><button class="primary">Применить тему</button></div><button id="themeReset">Вернуть Original</button>`);
+  let draft;
+  const options=Object.keys(schemes);
+  for(const name of options){
+    const [label,bg,card,accent,ink]=schemes[name];
+    const btn=action(el('rcThemes'),name,()=>{draft.name=name;draft.auto=false;showTheme();});
+    btn.dataset.scheme=name;
+    btn.style.cssText='--sample:'+card+';--label:'+safe(ink,card)+';--dot:'+accent;
+    const desc=document.createElement('small');desc.textContent=label;btn.append(desc);
+    el('rcBase').add(new Option(name,name));
+    el(luminosity(bg)>.23?'rcLight':'rcDark').add(new Option(name,name));
+  }
+  action(el('rcThemes'),'Custom · Своя схема',()=>{draft.name='Custom';draft.auto=false;showTheme();}).dataset.scheme='Custom';
+  function openTheme(){
+    draft=JSON.parse(JSON.stringify(theme));showTheme();themeDialog.showModal();
+  }
+  function showTheme(){
+    const t=tokens(draft,document.body.dataset.salaryMode);
+    el('rcAuto').checked=draft.auto;el('rcPreferences').hidden=!draft.auto;
+    el('rcLight').value=draft.light;el('rcDark').value=draft.dark;el('rcBase').value=draft.base;
+    el('rcCustom').hidden=t.name!=='Custom';
+    el('rcThemes').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scheme===t.name)));
+    el('rcParts').replaceChildren();
+    ['Фон','Карточки','Акцент','Текст'].forEach((label,i)=>{
+      const btn=action(el('rcParts'),label+' · '+draft.custom[i],()=>openColor(i));
+      btn.style.borderLeft='14px solid '+draft.custom[i];
+    });
+    const v=el('rcPreview');
+    v.style.cssText='background:'+t.card+';color:'+t.ink+';border:8px solid '+t.bg;
+    v.querySelector('b').textContent=t.name;
+    v.querySelector('p').textContent=schemes[t.name]?.[0]||'Собственная цветовая схема';
+    v.querySelector('strong').style.color=t.highlight;
+    v.querySelector('strong').textContent=({actual:'Факт',plan:'План',payroll:'Расчётка'}[document.body.dataset.salaryMode]||'Факт')+' · График';
+    el('rcCorrection').textContent=t.corrected?'Контраст скорректирован. Текст '+t.ink+', акцент '+t.highlight+'. Введённые цвета сохранены в настройках.':'Контраст текста '+ratio(t.ink,t.card).toFixed(2).replace('.',',')+':1';
+  }
+  for(const [id,key] of [['rcLight','light'],['rcDark','dark'],['rcAuto','auto'],['rcBase','base']]){
+    el(id).onchange=e=>{draft[key]=key==='auto'?e.target.checked:e.target.value;if(key==='base')draft.custom=schemes[draft.base].slice(1);showTheme();};
+  }
+  function saveTheme(value){
+    localStorage.setItem(themeKey,JSON.stringify(value));theme=value;applyTheme();themeDialog.close();
+  }
+  const [cancelTheme,confirmTheme]=themeDialog.querySelectorAll('.rcFoot button');
+  cancelTheme.onclick=()=>themeDialog.close();confirmTheme.onclick=()=>saveTheme(draft);
+  el('themeReset').onclick=()=>saveTheme(initialTheme);
+  calendarColors.insertAdjacentHTML('beforeend',`
+    <select aria-label="Событие" id="rcEvent"></select><div id="rcTabs"><button>Светлые · 24</button><button>Стандартные · 24</button></div>
+    <div id="tones"></div><p id="toneSample"></p><output id="toneName"></output>
+    <div class="rcInput"><label>Цвет<input id="tonePicker" type="color"></label><label>HEX<input id="toneHex" maxlength="7" spellcheck="false"></label></div>
+    <div class="rcFoot"><button>Отмена</button><button class="primary" id="toneApply">Применить цвет</button></div>
+    <button id="resetEvent">Сбросить цвет события</button><button id="resetColors">Сбросить палитру календаря</button>`);
+  const eventSelect=el('rcEvent'),hex=el('toneHex'),visual=el('tonePicker');
   for(const [key,[label]] of Object.entries(eventColors))eventSelect.add(new Option(label,key));
+  let part=null;
   function preview(value){
     hex.value=value;
-    apply.disabled=!/^#[a-f0-9]{6}$/i.test(value);
-    if(apply.disabled)return;
-    visual.value=value;
-    const sample=el('toneSample');
-    sample.textContent=eventColors[eventSelect.value][0];
-    sample.style.background=value;
-    sample.style.color=contrast(value);
+    const code=value.toUpperCase(),valid=validHex(value);
+    el('toneApply').disabled=!valid;
+    el('tones').querySelectorAll('button').forEach(b=>{
+      b.textContent=b.dataset.hex===code?'✓':'';
+      b.setAttribute('aria-pressed',String(b.dataset.hex===code));
+    });
+    if(!valid){el('toneName').textContent='Введите HEX в формате #123ABC';return;}
+    visual.value=code;
+    const sample=el('toneSample'),key=eventSelect.value;
+    const fg=part===null&&code===eventColors[key][1]?({off:'#24391D',day:'#69E1CF',night:'#C5C9FF',weekend:'#EDF5FB',compEarn:'#F4C77D',vacation:'#FFE0A0'}[key]||contrast(code)):contrast(code);
+    sample.innerHTML=icon(({day:'sun',night:'moon',compUse:'used',compEarn:'earn',weekend:'wallet',overtime:'extra',vacation:'vacation'})[key]||'calendar');
+    sample.append(part===null?eventColors[key][0]:'Образец');
+    sample.style.background=code;sample.style.color=fg;
+    el('toneName').textContent=(shades.find(s=>s[1]===code)?.[0]||'Пользовательский цвет')+' · '+code+' · '+ratio(fg,code).toFixed(2).replace('.',',')+':1';
   }
-  for(const code of presets){
-    const swatch=document.createElement('button');
-    swatch.style.background='#'+code;
-    swatch.setAttribute('aria-label','#'+code);
-    swatch.onclick=()=>preview('#'+code);
-    el('tones').append(swatch);
+  function swatches(group){
+    el('tones').replaceChildren();
+    el('rcTabs').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===group)));
+    for(const [name,code] of shades.slice(group*24,group*24+24)){
+      const b=action(el('tones'),'',()=>preview(code));
+      b.dataset.hex=code;b.setAttribute('aria-label',name+' '+code);
+      b.style.cssText='background:'+code+'!important;color:'+contrast(code)+'!important';
+    }
+    preview(hex.value);
   }
-  eventSelect.onchange=()=>preview(colors[eventSelect.value]||eventColors[eventSelect.value][1]);
-  visual.oninput=()=>preview(visual.value);
-  hex.oninput=()=>preview(hex.value);
-  apply.onclick=()=>{
-    localStorage.setItem(colorKey,JSON.stringify({...colors,[eventSelect.value]:hex.value}));
-    colors[eventSelect.value]=hex.value;
-    applyColors();
+  el('rcTabs').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>swatches(i));
+  function openColor(index=null){
+    part=index;
+    for(const node of [eventSelect,el('resetEvent'),el('resetColors')])node.hidden=part!==null;
+    calendarColors.querySelector('h2').textContent=part===null?'Цвета календаря':'Custom · '+['Фон','Карточки','Акцент','Текст'][part];
+    eventSelect.onchange();calendarColors.showModal();
+  }
+  eventSelect.onchange=()=>{
+    hex.value=part===null?(colors[eventSelect.value]||eventColors[eventSelect.value][1]):draft.custom[part];
+    swatches(shades.findIndex(s=>s[1]===hex.value.toUpperCase())>=24?1:0);
   };
-  reset.onclick=()=>{localStorage.removeItem(colorKey);colors={};applyColors();eventSelect.onchange();};
-  close.onclick=()=>appearance.close();
-  el('openColors').onclick=()=>{eventSelect.onchange();appearance.showModal();};
-  el('openArchive').onclick=()=>monthPicker.click();
-  for(const id of ['openBackups','openUpdates']){
-    el(id).hidden=!window.AndroidBridge;
-    el(id).onclick=()=>window.AndroidBridge.checkUpdates();
+  visual.oninput=()=>preview(visual.value);hex.oninput=()=>preview(hex.value);
+  function saveColors(next){
+    localStorage.setItem(colorKey,JSON.stringify(next));colors=next;applyColors();
   }
+  el('toneApply').onclick=()=>{
+    if(!validHex(hex.value))return;
+    if(part!==null){draft.custom[part]=hex.value.toUpperCase();showTheme();}
+    else saveColors({...colors,[eventSelect.value]:hex.value.toUpperCase()});
+    calendarColors.close();
+  };
+  el('resetEvent').onclick=()=>{const next={...colors};delete next[eventSelect.value];saveColors(next);eventSelect.onchange();};
+  el('resetColors').onclick=async()=>{
+    if(await window.stAsk('Все цвета событий вернутся к стандартным. Тема приложения сохранится.','Сбросить палитру?','Сбросить')){saveColors({});eventSelect.onchange();}
+  };
+  calendarColors.querySelector('.rcFoot button').onclick=()=>calendarColors.close();
+  el('openArchive').onclick=()=>monthPicker.click();
+  const updatesPage=panel('updatesPage','Обновления приложения');
+  const backupsPage=panel('backupsPage','Резервные копии');
+  const native=window.AndroidBridge;
+  const nativeWork=cmd=>native?.workAction?.(cmd);
+  el('openBackups').onclick=()=>backupsPage.showModal();
+  el('openUpdates').onclick=()=>updatesPage.showModal();
+  const updateText=document.createElement('p');
+  updatesPage.append(updateText);
+  updateText.textContent=native?'SalaryTracker '+native.getAppVersion():'Проверить обновления веб-приложения';
+  if(native?.workAction){
+    const channel=document.createElement('select');channel.setAttribute('aria-label','Канал обновлений');
+    channel.add(new Option('Стабильный · Production','stable'));channel.add(new Option('Тестовый · Test','test'));
+    channel.value=native.testingChannel()?'test':'stable';
+    channel.onchange=()=>nativeWork(channel.value);updatesPage.append(channel);
+    action(updatesPage,'Проверить обновления',()=>nativeWork('check'));
+    action(backupsPage,'Создать копию всех трёх баз',()=>nativeWork('backup'));
+    action(backupsPage,'Выбрать копию для восстановления',()=>nativeWork('restore'));
+  }else if(native){
+    for(const page of [updatesPage,backupsPage])action(page,'Открыть меню Android',()=>native.checkUpdates());
+  }else{
+    action(updatesPage,'Проверить обновления',async()=>{
+      try{
+        const reg=await navigator.serviceWorker.getRegistration();
+        if(!reg)throw Error();
+        await reg.update();updateText.textContent=reg.installing||reg.waiting?'Обновление найдено':'Проверка завершена';
+      }catch{updateText.textContent='Не удалось проверить обновления. Проверьте подключение.';}
+    });
+  }
+  action(backupsPage,'Сохранить полный JSON',()=>el('monthArchiveSaveAll').click());
+  action(backupsPage,'Импортировать JSON',()=>{backupsPage.close();el('monthArchiveOpen').click();});
+  action(backupsPage,'Копия до импорта или сброса',()=>{
+    if(el('salaryRestoreImportBackup').hidden){window.stToast('Копии пока нет');backupsPage.close();return;}
+    backupsPage.close();el('salaryRestoreImportBackup').click();
+  });
+  for(const d of [updatesPage,backupsPage])action(d,'Закрыть',()=>d.close());
+  const paths={
+    openArchive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+    openBackups:'M3 6l9-4 9 4-9 4zM3 11l9 4 9-4M3 16l9 4 9-4',
+    openUpdates:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+    openColors:'M12 3a9 9 0 1 0 0 18c5 0-3-7 4-7s6-11-4-11M7 10h1m3-3h1m3 2h1M6 14h1',
+    openAbout:'M12 3a9 9 0 1 0 .01 0M12 11v6M12 7v1'
+  };
+  for(const [id,path] of Object.entries(paths))el(id).querySelector('svg').innerHTML='<path d="'+path+'"/>';
   el('openAbout').onclick=()=>el('stVersion').scrollIntoView({block:'center'});
   const picker = document.createElement('dialog');
   picker.id = 'stPeriod';
@@ -494,6 +678,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   const updates = el('checkApkUpdates');
   if (updates) {
     updates.textContent = 'Обновления, каналы и резервные копии Android';
+    if(native?.workAction){updates.textContent='Обновления приложения';updates.addEventListener('click',e=>{e.stopImmediatePropagation();updatesPage.showModal();},true);}
     nativeControls.append(updates);
   } else if ('serviceWorker' in navigator) {
     const button = document.createElement('button'), status = document.createElement('p');
@@ -651,7 +836,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     const events = (month?.entries || []).filter(entry => entry.date === date);
     const kinds = {
       weekend: ['wallet','За оплату','Выходной · оплата'], overtime: ['extra','Сверх','Сверхурочные · оплата'],
-      compEarn: ['earn','За отгул','Выходной · в банк отгулов'], overtimeComp: ['bank','Сверх +','Сверхурочные · в банк отгулов'],
+      compEarn: ['earn','За отгул','Выходной · в банк отгулов'], overtimeComp: ['extra','Сверх +','Сверхурочные · в банк отгулов'],
       compUse: ['used','Отгул','Отгул использован'], basePlus: ['plus','Часы +','Добавлены тарифные часы'],
       baseMinus: ['leave','Часы −','Неоплачиваемое отсутствие'], note: ['document','Запись','Заметка']
     };
@@ -1156,7 +1341,10 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   window.addEventListener('resize', updateKeyboard);
   document.addEventListener('focusin', updateKeyboard);
   document.addEventListener('focusout', () => frame.classList.remove('st-keyboard'));
-  const observer = new MutationObserver(queuePaint);
+  const observer = new MutationObserver(records=>{
+    if(records.some(r=>r.attributeName==='data-salary-mode'))applyTheme();
+    queuePaint();
+  });
   observer.observe(document.body, {attributes: true, attributeFilter: ['data-salary-mode']});
   for (const node of [el('totalInHand'), legacyLedger, el('salaryPayrollStatus'), el('mealOwnPart')]) {
     observer.observe(node, {childList:true, subtree:true, characterData:true});
