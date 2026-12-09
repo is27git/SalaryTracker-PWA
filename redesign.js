@@ -641,7 +641,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     strip.innerHTML=icon('gear')+' Тестовый полигон';
     action(strip,'Выход',switchLab);document.body.prepend(strip);
     for(const id of ['monthArchiveOpen','monthArchiveSaveAll','monthArchiveSave','importBtn','exportBtn','importFile','checkApkUpdates','openBackups','openUpdates','printBtn','stPrintOfficial']){
-      const node=el(id);if(node){node.disabled=true;node.style.setProperty('display','none','important');}
+      const node=el(id);if(node){for(const event of ['click','change'])node.addEventListener(event,e=>{e.preventDefault();e.stopImmediatePropagation();},true);node.disabled=true;node.style.setProperty('display','none','important');}
     }
     const presets=['Пустой месяц','График 4/4','Ночи и отгулы','Основные события','Сверка с расчёткой'];
     function scenario(i){
@@ -822,7 +822,9 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     const end = normalizeClockValue(el('entryEnd').value);
     const hours = window.salaryNightInterval?.(start, end) ?? 0;
     const overnight = /^\d\d:\d\d$/.test(start) && /^\d\d:\d\d$/.test(end) && end < start;
-    entryInfo.textContent = [overnight ? 'Окончание на следующий день' : '',
+    const leave=type==='compUse'?window.salaryFormLeave?.():null;
+    entryInfo.textContent = [leave?(leave.issue||('Списание из банка · '+qty(leave.debit.hours)+' ч')):'',
+      overnight ? 'Окончание на следующий день' : '',
       hours > 0 ? 'Ночная часть интервала · ' + qty(hours) + ' ч' : ''].filter(Boolean).join(' · ');
   }
 
@@ -1252,7 +1254,8 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       }
       note.hidden = !official;
     }
-    printOfficial.hidden = !official;
+    printOfficial.hidden = !official || !!window.salaryLab?.active;
+    printOfficial.disabled = !!window.salaryLab?.active;
     if (route.screen === 'home') paintHome(view, calc);
     if (route.screen === 'schedule' && official) referenceSchedule(view);
     if (route.screen === 'journal') {
@@ -1284,6 +1287,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   }
 
   function printPayslip() {
+    if(window.salaryLab?.active)return;
     const view = window.salaryArchive.readView();
     if (view.mode !== 'payroll') return;
     const report = el('printReport');

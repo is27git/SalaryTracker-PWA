@@ -618,3 +618,19 @@ body[data-theme] #stFrame .sc-cell .st-day-mark>span{overflow-wrap:anywhere}
 body[data-theme] #stFrame #stCalendarLegend{padding-bottom:18px}
 body[data-theme] dialog:not([id]){background:var(--card)!important;color:var(--text)!important;border-color:var(--line)!important;max-height:88dvh;overflow:auto}
 }
+body[data-theme] #stPeriod .st-brand button,body[data-theme] #stFrame .st-record-actions .tiny-btn{min-width:48px!important;min-height:48px!important}
+body[data-theme] #stPeriod .st-brand:first-of-type button{font-size:24px;padding:4px}
+@media screen{
+body[data-theme] #stFrame button.st-button.st-primary:is(#stHomeEntry,#stJournalEntry),body[data-theme] dialog#calendarColors #toneApply,body[data-theme] dialog#themeDialog button.primary{background:var(--accent)!important;color:var(--on-accent)!important;border-color:var(--accent)!important}
+body[data-theme] #stFrame .st-bottom button[aria-current=page] svg{color:inherit!important}
+body[data-theme] #stFrame #scGrid .sc-cell[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-3px}
+body[data-theme] #stFrame #stEntryDialog .actions-cell{display:flex;flex-wrap:wrap;gap:6px}
+body[data-theme] #stFrame #stEntryDialog .actions-cell button{flex:1 1 120px;margin:0}
+body[data-theme] #stFrame .st-record .tiny-btn{padding:7px!important}
+body[data-theme] #stFrame #salaryCompare thead{background:var(--card);color:var(--text)}
+body[data-theme] #stFrame #salaryCompare .salary-status{color:var(--text)}
+body[data-theme] #stFrame #salaryCompare [data-differs=true] .salary-status{font-weight:750;color:var(--warning)}
+body[data-theme] #stFrame #sheetChecks p{color:var(--text)!important}
+body[data-theme] #stFrame #stToolsMount #resetMonthBtn{border-color:var(--warning)!important}
+body[data-theme] #stFrame .st-header .st-icon-button{min-width:48px!important}
+}
