@@ -606,14 +606,31 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     scope.disabled=mode==='payroll';scope.value=scope.disabled?'full':'journal';
     scope.onchange=()=>description.textContent=(scope.disabled?'Будут удалены все официальные и предварительные значения. План и Факт сохранятся.':
       'Удаляются журнал и незавершённые выходы. '+(scope.value==='journal'?'График, отпуск и параметры сохранятся.':scope.value==='schedule'?'Удаляются смены, выходные и отпуск. Параметры сохранятся.':'Стираются график, отпуск, ручные часы, питание, выплаты и начальный банк. Останутся общие пресеты.')+
-      ' Изменятся расчёт и остаток банка. При переходе в План действует синхронизация графика из Факта.')+' Перед сбросом будет заменена копия перед импортом. Восстановление вернёт все базы на этот момент.';
+      ' Изменятся расчёт и остаток банка. При переходе в План действует синхронизация графика из Факта.')+' Перед сбросом сохраняется отдельная копия этого месяца и режима.';
     scope.onchange();
-    const [cancel,submit]=manage.querySelectorAll('button');
+    const [cancel,submit]=manage.querySelectorAll(':scope > button');
+    manage.querySelector('.reset-history')?.remove();
+    const history=document.createElement('details');history.className='reset-history';
+    const title=document.createElement('summary');title.textContent='Копии этого месяца';history.append(title);
+    for(const copy of salaryArchive.resetCopies(selection)){
+      const button=document.createElement('button');button.textContent=new Date(copy.created).toLocaleString('ru-RU')+' · '+({journal:'Журнал',schedule:'График и журнал',full:'Весь месяц',restore:'До восстановления'}[copy.kind]);
+      button.onclick=async()=>{
+        try{
+          const checked=await salaryArchive.inspectReset(copy.id,selection);
+          const message=name+' · '+button.textContent+'\n'+(checked.conflict?'После операции данные изменились. ':'')+
+            (mode==='payroll'?'Состав копии: поля расчётки. ':'Состав копии: журнал, график, параметры и начальный остаток. ')+'Будет заменён весь выбранный месяц этого режима. Текущее состояние сохранится отдельной копией. '+
+            (mode==='payroll'?'Будут восстановлены официальные поля.':'Может измениться остаток банка для переноса. При открытии Плана действует синхронизация графика из Факта.');
+          if(await window.stAsk(message,'Восстановить месяц?','Восстановить'))await salaryArchive.restoreReset(copy.id,selection,checked.raw);
+        }catch(error){heading.textContent=name+' · '+error.message;}
+      };
+      history.append(button);
+    }
+    manage.insertBefore(history,cancel);
     cancel.onclick=()=>manage.close();
     submit.onclick=async()=>{
       const kind=scope.value;
       if(!await window.stAsk(name+' · '+scope.selectedOptions[0].textContent+'\n'+description.textContent,'Сбросить данные месяца?','Сбросить'))return;
-      try{window.salaryArchive.resetSelected(kind,selection);}catch(error){heading.textContent=name+' · '+error.message;}
+      try{await window.salaryArchive.resetSelected(kind,selection);}catch(error){heading.textContent=name+' · '+error.message;}
     };
     manage.showModal();
   };
@@ -1212,6 +1229,9 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     const amounts = aggregate(entries);
     for (const [title, value] of [['На начало месяца',initial],['Заработано',amounts.compEarn],
       ['Использовано',amounts.compUsed],['На конец месяца',final]]) display.append(infoRow(title, hoursText(value)));
+    const rawDebit=entries.reduce((sum,row)=>sum+entryContribution(row).compUsed,0);
+    const normMinutes=Math.round((amounts.compUsed-rawDebit)*60);
+    if(normMinutes>0)display.append(infoRow('До нормы полностью покрытых смен','+'+normMinutes+' мин к списанию'));
     const heading = document.createElement('h3');
     heading.textContent = 'Движение отгулов';
     target.append(heading);

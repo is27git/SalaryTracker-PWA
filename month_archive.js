@@ -108,6 +108,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     const types = pending ? ['weekend', 'overtime', 'compEarn', 'overtimeComp']
       : [...Object.keys(typeLabels), 'baseMinus', 'overtimeComp'];
     requireValue(types.includes(entry.type), label + ' — неизвестный вид записи');
+    if(entry.leaveShiftV1!=null)requireValue(['day','night','short'].includes(entry.leaveShiftV1),label+' — неизвестная смена отгула');
     checkClock(entry.start, label, !pending);
     checkClock(entry.end, label, true);
     for (const name of ['actualHours', 'paidHours']) {
@@ -464,13 +465,68 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     return prepareImport(parseArchive(input, true), null);
   }
 
+  const resetHistoryKey='salaryMonthResetHistoryV1';
+  const resetKeys={actual:APP_KEY,plan:PLAN,payroll:PAYROLL};
+  function resetHistory(){
+    const history=read(resetHistoryKey)??[];
+    requireValue(Array.isArray(history),'История копий повреждена');
+    return history;
+  }
+  async function digest(value){
+    const bytes=new TextEncoder().encode(JSON.stringify(value));
+    const hash=await crypto.subtle.digest('SHA-256',bytes);
+    return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+  }
+  async function monthOperation(mode,month,kind,before,after,expectedRaw){
+    const key=resetKeys[mode];
+    const record={id:crypto.randomUUID(),created:new Date().toISOString(),mode,month,kind,
+      fields:Object.keys(before??{}),before,afterHash:await digest(after)};
+    const hash=await digest(record);
+    requireValue(!localStorage.getItem(PENDING)&&localStorage.getItem(key)===expectedRaw,'Данные изменились. Откройте месяц заново.');
+    const db=JSON.parse(expectedRaw);
+    if(after===null)delete db.months[month];else db.months[month]=after;
+    const history=resetHistory();history.push({record,hash});
+    const saved=JSON.stringify(history);
+    localStorage.setItem(resetHistoryKey,saved);
+    requireValue(localStorage.getItem(resetHistoryKey)===saved,'Копия не прошла проверку');
+    localStorage.setItem(key,JSON.stringify(db));
+    location.reload();
+  }
+  function sameResetSelection(selection){
+    const live=liveSelection();
+    return ['month','mode','calculationMode'].every(key=>live[key]===selection[key]);
+  }
+  async function inspectReset(id,selection){
+    const item=resetHistory().find(item=>item.record.id===id);
+    requireValue(item&&await digest(item.record)===item.hash,'Нарушена целостность копии');
+    const {mode,month,before}=item.record;
+    requireValue(mode===selection.mode&&month===selection.month&&sameResetSelection(selection),'Изменился выбранный месяц');
+    if(before!==null){
+      checkJson(before);
+      if(mode==='payroll')validatePayrollMonth(clone(before));else validateMonth(clone(before),month);
+    }
+    const raw=localStorage.getItem(resetKeys[mode]);
+    const current=JSON.parse(raw).months[month]??null;
+    return {record:item.record,raw,current,conflict:await digest(current)!==item.record.afterHash};
+  }
+
   window.salaryArchive = {
     snapshot,
-    resetSelected(kind,selection){
-      requireValue(JSON.stringify(selection)===JSON.stringify(liveSelection()),'Изменился выбранный месяц');
+    resetCopies(selection){
+      return resetHistory().map(item=>item.record).filter(r=>r.mode===selection.mode&&r.month===selection.month).reverse();
+    },
+    inspectReset,
+    async restoreReset(id,selection,confirmedRaw){
+      const {record,raw,current}=await inspectReset(id,selection);
+      requireValue(raw===confirmedRaw,'Данные изменились после подтверждения');
+      await monthOperation(record.mode,record.month,'restore',current,record.before,raw);
+    },
+    async resetSelected(kind,selection){
+      requireValue(sameResetSelection(selection),'Изменился выбранный месяц');
       const {mode,month}=selection;
       const key={actual:APP_KEY,plan:PLAN,payroll:PAYROLL}[mode];
-      const db=read(key),m=db?.months?.[month];
+      const raw=localStorage.getItem(key),db=JSON.parse(raw),m=db?.months?.[month];
+      const before=m?clone(m):null;
       requireValue(m&&['journal','schedule','full'].includes(kind),'Нет сохранённых данных для сброса');
       if(mode==='payroll'){
         requireValue(kind==='full','Для Расчётки доступен только полный сброс');
@@ -483,8 +539,7 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
           m.shiftCalendar={};m.scheduledDaysOff={};m.vacationDates={};
         }
       }
-      transaction({[key]:JSON.stringify(db)});
-      location.reload();
+      await monthOperation(mode,month,kind,before,db.months[month]??null,raw);
     },
     previewNative: input => prepareNative(input).message,
     restoreNative: input => { if(window.salaryLab?.active)return false; transaction(prepareNative(input).result); return true; },
