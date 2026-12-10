@@ -714,10 +714,18 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
   // save routine swallows storage errors, so use the active store directly.
   function persistWork(month, changes, feedback) {
     const key = window.salaryActiveWorkKey();
-    const updated = {...month, ...changes};
-    const months = {...app.months, [workMonthKey(month)]: updated};
+    const monthKey = workMonthKey(month);
     try {
-      localStorage.setItem(key, JSON.stringify({...app, currentMonth, months}));
+      const raw = localStorage.getItem(key);
+      const database = raw ? JSON.parse(raw) : {...app, currentMonth};
+      const saved = database.months[monthKey];
+      if (saved && ['entries','pendingWork'].some(field =>
+        JSON.stringify(saved[field] || []) !== JSON.stringify(month[field] || []))) {
+        feedback.textContent = 'Журнал изменился в другой вкладке. Откройте сохранённую версию заново.';
+        return false;
+      }
+      database.months = {...database.months, [monthKey]:{...(saved || month), ...changes}};
+      localStorage.setItem(key, JSON.stringify(database));
     } catch (error) {
       feedback.textContent = 'Не удалось сохранить выход. Данные сохранены в прежнем состоянии. Повторите попытку.';
       return false;

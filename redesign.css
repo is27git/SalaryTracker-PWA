@@ -655,3 +655,8 @@ body.st-redesign[data-theme] dialog#calendarColors button.closeColor{width:44px!
 #rcParts details{padding:10px;border:1px solid var(--line);border-radius:10px}
 
 #hourSources button svg{width:18px;height:18px;vertical-align:middle;margin-inline:3px}
+
+#stPendingWork { padding: 12px 14px; margin-bottom: 8px; }
+#stPendingWork h3, #stPendingWork p { margin: 0 0 6px; }
+#stPendingWork > div + div { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+#stPendingWork button { min-height: 44px; margin: 2px 6px 0 0; padding: 6px 12px; }

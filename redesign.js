@@ -1185,8 +1185,8 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
         const text = document.createElement('p');
         text.textContent = [item.date.split('-').reverse().join('.'),window.salaryWorkLabel(item.type),'Вход '+item.start].join(' · ');
         row.append(text);
-        action(row,'Редактировать',()=>window.salaryResumeWork(item.date,false));
-        action(row,'Завершить выход',()=>window.salaryResumeWork(item.date,true));
+        action(row,'Редактировать',()=>window.salaryResumeWork(item.date,false)).className = 'st-button';
+        action(row,'Завершить выход',()=>window.salaryResumeWork(item.date,true)).className = 'st-button st-primary';
         pending.append(row);
       }
     }
