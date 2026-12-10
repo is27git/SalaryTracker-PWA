@@ -653,3 +653,5 @@ body.st-redesign[data-theme] dialog#calendarColors button.closeColor{width:44px!
 #themeDialog.custom-studio #rcPreview{display:none}
 #themeDialog.custom-studio #rcParts{display:grid;grid-template-columns:1fr;gap:6px}
 #rcParts details{padding:10px;border:1px solid var(--line);border-radius:10px}
+
+#hourSources button svg{width:18px;height:18px;vertical-align:middle;margin-inline:3px}

@@ -318,6 +318,8 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     el('rcLight').value=draft.light;el('rcDark').value=draft.dark;el('rcBase').value=draft.base;
     el('rcCustom').hidden=t.name!=='Custom';
     themeDialog.classList.toggle('custom-studio',t.name==='Custom');
+    if(t.name==='Custom')el('rcThemes').before(el('rcCustom'));
+    else el('rcThemes').after(el('rcCustom'));
     themeDialog.querySelector('h2').textContent=t.name==='Custom'?'Custom Studio':'Тема приложения';
     studio.querySelector('h3').textContent='Предпросмотр';
     for(const button of el('studioModes').children)button.setAttribute('aria-pressed',String(button.textContent===modeNames[previewMode]));
@@ -606,7 +608,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     const button=action(sources,title,()=>{
       el('scUse').checked=enabled;el('scUse').dispatchEvent(new Event('change',{bubbles:true}));
     });
-    button.dataset.calendar=String(enabled);
+    button.insertAdjacentHTML('afterbegin',icon(enabled?'calendar':'edit'));button.dataset.calendar=String(enabled);
     const note=document.createElement('small');note.textContent=description;button.append(note);
   }
   const sourceNotice=document.createElement('p');sources.append(sourceNotice);
@@ -878,10 +880,13 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     if (dateModeInput) dateModeInput.hidden = type !== 'compUse';
     const start = normalizeClockValue(el('entryStart').value);
     const end = normalizeClockValue(el('entryEnd').value);
+    if(['entryStart','entryEnd'].some(id=>el(id)===document.activeElement&&/^\d{1,3}$/.test(el(id).value))){
+      entryInfo.textContent='Завершите ввод времени';return;
+    }
     const hours = window.salaryNightInterval?.(start, end) ?? 0;
     const overnight = /^\d\d:\d\d$/.test(start) && /^\d\d:\d\d$/.test(end) && end < start;
     const leave=type==='compUse'?window.salaryFormLeave?.():null;
-    entryInfo.textContent = [leave?(leave.issue||('Списание из банка · '+qty(leave.debit.hours)+' ч')):'',
+    entryInfo.textContent = [start&&end?start+'–'+end:'',leave?(leave.issue||('Списание из банка · '+qty(leave.debit.hours)+' ч')):'',
       overnight ? 'Окончание на следующий день' : '',
       hours > 0 ? 'Ночная часть интервала · ' + qty(hours) + ' ч' : ''].filter(Boolean).join(' · ');
   }
@@ -943,7 +948,12 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       }
       dayInfo.append(line);
       const conflict=window.salaryLeaveProblem(month,e,e.id);
-      if(conflict)line.append(' ⚠ '+conflict+' Запись сохранена без изменений.');
+      if(conflict){
+        line.append(' ⚠ '+conflict+' Запись сохранена без изменений.');
+        action(line,'Проверить запись',async()=>{
+          if(await window.stAsk('Проверьте время и списание. Изменения вступят в силу после сохранения записи.','Открыть корректировку?','Открыть'))editEntry(e.id);
+        });
+      }
     }
   }
   function calendarCell(button, month, date) {
@@ -1305,7 +1315,10 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     const current=app.months[view.month];
     const byCalendar=!!current?.useShiftCalendar;
     for(const button of sources.querySelectorAll('button'))button.setAttribute('aria-pressed',String((button.dataset.calendar==='true')===byCalendar));
-    sourceNotice.textContent='Тарифные часы: '+hoursText(calc.data?.baseHours)+(current&&!byCalendar&&Object.keys(current.shiftCalendar||{}).length?' · График заполнен. Используются ручные часы.':'');
+    const marked=new Set([...Object.keys(current?.shiftCalendar||{}),...Object.keys(current?.scheduledDaysOff||{}),...Object.keys(current?.vacationDates||{})]);
+    const days=new Date(monthDate.getFullYear(),monthDate.getMonth()+1,0).getDate();
+    const warning=byCalendar&&marked.size<days?(marked.size?'График заполнен частично':'График пуст'):'';
+    sourceNotice.textContent=(warning?warning+' · ':'')+'Тарифные часы: '+hoursText(calc.data?.baseHours)+(current&&!byCalendar&&Object.keys(current.shiftCalendar||{}).length?' · График заполнен. Используются ручные часы.':'');
     oldCalendar.hidden = official;
     dayCard.hidden=official;refCard.hidden=!official;
     el('officialTime').hidden=!official;
