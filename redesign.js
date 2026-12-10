@@ -110,6 +110,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     <main id="stScreens" class="st-screens">
       <section data-screen="home" aria-labelledby="stHomeTitle">
         <h2 id="stHomeTitle" class="st-sr">Главная</h2>
+        <section id="stPendingWork" class="st-card" hidden></section>
         <div id="stHomeSalary" class="st-card st-salary">
           <div id="stHomeSource" class="st-source"></div>
           <span>Всего на руки</span>
@@ -934,6 +935,13 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     dayTitle.textContent=new Date(date+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long'})+' · выбранная дата';
     dayInfo.textContent=window.salaryShiftDetails(month,date).join(' · ') || 'По графику — '+status;
 
+    const pending = month.pendingWork?.find(item=>item.date===date);
+    if (pending) {
+      const line = document.createElement('p');
+      line.textContent = (document.body.dataset.salaryMode==='plan'?'Плановый выход':'Вы в работе')+' · '+window.salaryWorkLabel(pending.type)+' · вход '+pending.start;
+      dayInfo.append(line);
+      action(dayInfo,'Завершить выход',()=>window.salaryResumeWork(date,true));
+    }
     for(const e of (month.entries||[]).filter(e=>e.date===date)){
       const line=document.createElement('p');
       const name=calendarMarks({entries:[e]},date)[0][2];
@@ -1164,6 +1172,24 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
 
   function paintHome(view, calc) {
     const official = view.mode === 'payroll';
+    const pending = el('stPendingWork');
+    pending.replaceChildren();
+    const items = official ? [] : Object.values(app.months).flatMap(month => month.pendingWork || []);
+    pending.hidden = !items.length;
+    if (items.length) {
+      const title = document.createElement('h3');
+      title.textContent = view.mode === 'plan' ? 'Плановый выход' : 'Вы в работе';
+      pending.append(title);
+      for (const item of items.sort((a,b)=>a.date.localeCompare(b.date))) {
+        const row = document.createElement('div');
+        const text = document.createElement('p');
+        text.textContent = [item.date.split('-').reverse().join('.'),window.salaryWorkLabel(item.type),'Вход '+item.start].join(' · ');
+        row.append(text);
+        action(row,'Редактировать',()=>window.salaryResumeWork(item.date,false));
+        action(row,'Завершить выход',()=>window.salaryResumeWork(item.date,true));
+        pending.append(row);
+      }
+    }
     const record = key => official ? shownOfficial(view, key) : [calc.empty ? undefined : calc.data?.[key], ''];
     const [total, status] = record('totalInHand');
     el('stHomeSource').textContent = official ? 'Расчётка' : view.mode === 'plan' ? 'Прогноз по плану' : 'Расчёт по факту';

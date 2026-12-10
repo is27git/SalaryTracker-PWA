@@ -538,7 +538,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     <button type="button" id="scSaveStart">Сохранить вход · завершить позже</button><small id="scPendingHint">До указания ухода выход хранится отдельно и ожидает завершения.</small><output id="scCredit" aria-live="polite"></output><button class="primary" type="submit">Записать в журнал</button>
     <button type="button" id="scVacationQuick">Отпуск · отметить период</button><button type="button" id="scConfigure">Расставить смены</button><button type="button" id="scCancel">Отмена</button>
     </form>`;
-  panel.append(quick);
+  document.body.append(quick);
   const quickStyle=document.createElement('style');
   quickStyle.textContent=`#scQuick{max-height:90vh;overflow-y:auto}#scQuick button,#scUnfinished button,.sc-start-button{appearance:none;min-height:44px;padding:12px 16px;border:1px solid #508c99;border-radius:14px;background:#193e50;color:#e4fffc;font:inherit;font-weight:650;line-height:1.3;cursor:pointer;box-sizing:border-box}#scQuick button:active,#scUnfinished button:active,.sc-start-button:active{filter:brightness(1.2)}#scQuick #scConfigure{background:#223c60;border-color:#6288b6}#scQuick #scCancel{background:#1a2d40;border-color:#526a82;color:#d2dfed}#scQuick #scSaveStart,.sc-start-button{background:#3a3359;border-color:#9282bd;color:#f2eaff}#scQuick .sc-existing{display:grid;gap:10px;padding:14px;margin-bottom:10px;background:#0b1b2b;border:1px solid #3e5872;border-radius:14px}#scQuick .sc-record-actions{display:flex;gap:8px;flex-wrap:wrap}#scQuick button.sc-delete,#scUnfinished button:last-child{background:#482a3c;border-color:#a56780;color:#ffd6e1}#scQuick [hidden]{display:none!important}#scQuick label{min-width:0}#scQuick input{width:100%;box-sizing:border-box}`;
   document.head.append(quickStyle);
@@ -646,11 +646,12 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     const old = month.entries.find(e => e.id === id);
     const entry = {...old,...data,id:old?.id || Date.now().toString(36)+Math.random().toString(36).slice(2,7),
       createdAt:old?.createdAt || new Date().toISOString()};
-    month.entries = month.entries.filter(e => e.id !== id && !(e.date === data.date && isExtra(e)));
-    month.entries.push(entry);
-    month.entries.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
-    month.pendingWork = pendingList(month).filter(p => p.date !== data.date);
-    saveApp();return true;
+    const entries = month.entries.filter(e => e.id !== id && !(e.date === data.date && isExtra(e)));
+    entries.push(entry);
+    entries.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
+    return persistWork(month, {entries, pendingWork:pendingList(month).filter(p => p.date !== data.date)},
+      quick.open ? el('scCredit') : unfinished);
+
   }
   // The original journal button captured its handler at startup.
   el('addEntryBtn').addEventListener('click', async event => {
@@ -707,8 +708,38 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
   let workDate = '';
   const unfinished = document.createElement('div');
   unfinished.id = 'scUnfinished';
-  panel.insertBefore(unfinished, quick);
+  panel.append(unfinished);
   function pendingList(month) { return month.pendingWork || []; }
+  // Persist the replacement before changing the live month. The legacy Fact
+  // save routine swallows storage errors, so use the active store directly.
+  function persistWork(month, changes, feedback) {
+    const key = window.salaryActiveWorkKey();
+    const updated = {...month, ...changes};
+    const months = {...app.months, [workMonthKey(month)]: updated};
+    try {
+      localStorage.setItem(key, JSON.stringify({...app, currentMonth, months}));
+    } catch (error) {
+      feedback.textContent = 'Не удалось сохранить выход. Данные сохранены в прежнем состоянии. Повторите попытку.';
+      return false;
+    }
+    Object.assign(month, changes);
+    return true;
+  }
+  function workMonthKey(month) {
+    return Object.keys(app.months).find(key => app.months[key] === month);
+  }
+  window.salaryResumeWork = function(date, finish) {
+    const key = date.slice(0,7);
+    if (key !== currentMonth) {
+      el('monthPicker').value = key;
+      el('monthPicker').dispatchEvent(new Event('change', {bubbles:true}));
+    }
+    selected = date;
+    draw();
+    openWork(date);
+    el(finish ? 'scTo' : 'scFrom').focus();
+  };
+  window.salaryWorkLabel = type => categories[type] || type;
   function renderPending() {
     unfinished.replaceChildren();
     const month = ensureMonth(currentMonth);
@@ -718,24 +749,14 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
       const resume = document.createElement('button');
       resume.type = 'button';
       resume.textContent = 'Завершить: '+item.date.split('-').reverse().join('.')+' · '+item.start+' · '+categories[item.type];
-      resume.onclick = () => {
-        selected = item.date;
-        draw();
-        openWork(item.date);
-        pendingId = item.id;
-        if (Array.from(el('scQuickType').options).some(option=>option.value===item.type)) el('scQuickType').value=item.type;
-        el('scFrom').value = item.start;
-        el('scTo').value = item.end || '';
-        el('scQuickTitle').textContent = 'Завершить выход '+item.date.split('-').reverse().join('.');
-        previewWork();
-      };
+      resume.onclick = () => window.salaryResumeWork(item.date, true);
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Удалить';
       remove.onclick = async () => {
         if (!await window.stAsk('Удалить незавершённый выход?')) return;
-        month.pendingWork = pendingList(month).filter(p => p.id !== item.id);
-        saveApp();render();
+        const feedback = document.createElement('small');row.append(feedback);
+        if (persistWork(month, {pendingWork:pendingList(month).filter(p => p.id !== item.id)}, feedback)) render();
       };
       row.append(resume, remove);
       unfinished.append(row);
@@ -757,8 +778,9 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     }
     const item = {id:pendingId || Date.now().toString(36)+Math.random().toString(36).slice(2,7),
       date:workDate, type:el('scQuickType').value, start, end:'',createdAt:new Date().toISOString()};
-    month.pendingWork = [...pendingList(month).filter(p => p.date !== workDate),item];
-    saveApp();quick.close();render();
+    const pendingWork = [...pendingList(month).filter(p => p.date !== workDate),item];
+    if (!persistWork(month, {pendingWork}, el('scCredit'))) return false;
+    quick.close();render();
     return true;
   }
   el('scSaveStart').onclick = savePendingStart;
@@ -821,8 +843,18 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     for (const key of allowed) options.add(new Option(recordLabels[key],key));
     el('scFrom').value = assigned.length ? kinds[assigned[assigned.length-1]][2].split('–')[1] : '';
     el('scTo').value = '';
+    const pending = pendingList(ensureMonth(workMonth)).find(item => item.date === date);
     const existing=ensureMonth(workMonth).entries.find(e=>e.date===date&&isExtra(e));
-    if(existing){
+    if (pending) {
+      pendingId = pending.id;
+      options.querySelector('option[value="compUse"]')?.remove();
+      if (!Array.from(options.options).some(option => option.value === pending.type))
+        options.add(new Option(recordLabels[pending.type] || pending.type, pending.type));
+      options.value = pending.type;
+      el('scFrom').value = pending.start;
+      el('scTo').value = pending.end || '';
+      el('scQuickTitle').textContent = 'Выход за '+date.split('-').reverse().join('.');
+    } else if(existing){
       extraEditId=existing.id;
       el('scQuickType').value=allowed.includes(existing.type)?existing.type:allowed[0];
       el('scFrom').value=existing.start||'';
@@ -994,7 +1026,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
   function draw() {
     const month = ensureMonth(currentMonth);
     if (!selected.startsWith(currentMonth+'-')) selected = currentMonth+'-01';
-    const stamp = JSON.stringify([currentMonth,selected,scheduled(month),month.scheduledDaysOff,vacationDates(month),month.useShiftCalendar,(month.entries||[]).map(e=>[e.date,e.type,e.start,e.end,e.actualHours,e.paidHours])]);
+    const stamp = JSON.stringify([currentMonth,selected,month.pendingWork,scheduled(month),month.scheduledDaysOff,vacationDates(month),month.useShiftCalendar,(month.entries||[]).map(e=>[e.date,e.type,e.start,e.end,e.actualHours,e.paidHours])]);
     if (stamp === snapshot && drawnMonth === month) return;
     drawnMonth = month;
     snapshot = stamp;
@@ -1202,6 +1234,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
       ? 'Факт · выполненные выходы и текущая ожидаемая зарплата.'
       : 'План · график из факта с твоими плановыми изменениями.';
   }
+  window.salaryActiveWorkKey = () => mode === 'plan' ? PLAN_KEY : APP_KEY;
   saveApp=function(){
     app.currentMonth=currentMonth;
     if(mode==='actual')actualSave();
@@ -1213,12 +1246,12 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     let target;
     try {
       target=readStored(next==='plan'?PLAN_KEY:APP_KEY);
-      if(!target && next==='plan')target=JSON.parse(JSON.stringify(app));
+      if(!target && next==='plan'){target=JSON.parse(JSON.stringify(app));for(const month of Object.values(target.months))delete month.pendingWork;}
       if(!target || typeof target.months!=='object' || !target.months || !target.presets)throw Error();
       // Persist the initial clone before switching so failed storage cannot overwrite fact.
       if(next==='plan' && syncPlan) {
         for(const [key,fact] of Object.entries(app.months)) {
-          if(!target.months[key])target.months[key]=JSON.parse(JSON.stringify(fact));
+          if(!target.months[key]){target.months[key]=JSON.parse(JSON.stringify(fact));delete target.months[key].pendingWork;}
           const plan=target.months[key];
           const source=fact.shiftCalendar || {};
           const previous=plan.factScheduleSnapshot || {};
