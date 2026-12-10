@@ -522,10 +522,10 @@ body.st-redesign dialog:is(#stAsk,#salaryImportDialog,#scQuick,#scEdit,#scVacati
 #stFrame .sc-cell[data-tone] .st-day-mark span{align-self:center}
 body #stFrame .sc-cell[data-tone][data-rest]{background:var(--tile)!important;color:var(--ink)!important}
 body #stFrame .sc-cell[data-tone] .st-day-number{color:inherit!important}
-#labStrip{position:fixed;inset:0 0 auto;z-index:1100;background:var(--accent);color:var(--bg);display:flex;align-items:center;justify-content:center;gap:8px;padding-top:env(safe-area-inset-top)}
+#labStrip{position:sticky;top:0;z-index:1100;background:var(--accent);color:var(--bg);display:flex;align-items:center;justify-content:center;gap:8px;padding-top:env(safe-area-inset-top)}
 #labStrip svg{width:20px;height:20px}
 #labStrip button{min-height:48px;width:auto;padding:6px 12px;background:var(--bg);color:var(--text)}
-body.in-lab{padding-top:calc(52px + env(safe-area-inset-top))!important}
+body.in-lab{padding-top:0!important}
 body[data-lab-error] #labStrip:before{content:'Не сохранено'}
 @media screen {
 body.st-redesign[data-theme]{background:var(--bg)!important;color:var(--page-ink)!important;font-variant-numeric:tabular-nums}
