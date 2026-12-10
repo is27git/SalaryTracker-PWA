@@ -1205,22 +1205,10 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       all.append(infoRow(label, moneyText(value), hint));
     }
     const [officialHours] = record('totalHours');
-    const completed = app.months[view.month]?.entries || [];
-    function workedHours(field, types) {
-      if (official) return view.official[field]?.source === 'official' ? view.official[field].value : undefined;
-      let total = 0;
-      for (const row of completed) {
-        if (!types.includes(row.type)) continue;
-        if (row.actualHours != null && Number.isFinite(Number(row.actualHours))) total += Number(row.actualHours);
-        else if (row.start && row.end) total += durationHours(row.start,row.end);
-        else return undefined;
-      }
-      return total;
-    }
     el('stHomeHours').textContent = hoursText(official ? officialHours : calc.empty ? undefined : calc.data?.paidTotal);
-    el('stHomeWeekend').textContent = hoursText(workedHours('weekendHours',['weekend','compEarn']));
+    el('stHomeWeekend').textContent = hoursText(record('weekendHours')[0]);
     el('stHomeBank').textContent = hoursText(official ? undefined : calc.data?.compBalance);
-    el('stHomeOvertime').textContent = hoursText(workedHours('overtimeHours',['overtime','overtimeComp']));
+    el('stHomeOvertime').textContent = hoursText(record('overtimeHours')[0]);
     el('stHomeEntry').hidden = official;
   }
 
