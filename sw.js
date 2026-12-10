@@ -1,10 +1,10 @@
 const PREFIX = 'salarytracker-pwa-';
 const SCOPE = self.registration.scope;
-const CACHE = PREFIX + 'v35:' + SCOPE;
+const CACHE = PREFIX + 'v36:' + SCOPE;
 const INDEX = new URL('./index.html', SCOPE).href;
 const ASSETS = [
-  './', './index.html', './manifest.webmanifest', './tariff_patch.js?v=35', './month_archive.js?v=35',
-  './night_patch.js?v=35', './redesign.js?v=35', './redesign.css?v=35',
+  './', './index.html', './manifest.webmanifest', './tariff_patch.js?v=36', './month_archive.js?v=36',
+  './night_patch.js?v=36', './redesign.js?v=36', './redesign.css?v=36',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'
 ];
 

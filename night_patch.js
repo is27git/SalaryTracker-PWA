@@ -65,9 +65,9 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     return result;
   }
 
-  window.salaryNightInterval = (start, end) => {
+  window.salaryNightInterval = (start, end, regularBreak = false) => {
     const range = clockInterval(start, end);
-    return range ? duration(nightIntervals(range)) : 0;
+    return range ? duration(nightIntervals(range,regularBreak)) : 0;
   };
 
   function duration(ranges) {
@@ -603,6 +603,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     totals.compUsed=legacy+usedMinutes/60;
     return totals;
   };
+  window.salaryLeaveMinutes=leaveDebit;
   function leaveProblem(month,e,id) {
     if(e.type!=='compUse')return '';
     const shifts=types(month,e.date);
@@ -793,11 +794,15 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     return {actual, credit: type === 'compEarn' ? num(el('compEarnPerShift').value) || 11.2 : actual};
   }
   function previewWork() {
+    if([el('scFrom'),el('scTo')].some(input=>input===document.activeElement&&/^\d{1,3}$/.test(input.value))){
+      el('scCredit').textContent='Завершите ввод времени';return;
+    }
     const {actual,credit} = quickHours();
     const used=el('scQuickType').value==='compUse';
     el('scSaveStart').hidden=used;el('scPendingHint').hidden=used;
     const bank = ['compEarn', extraBank].includes(el('scQuickType').value);
     el('scCredit').textContent = actual ? 'Факт: '+qty(actual)+' ч · '+(used?'Списать из банка: ':bank?'В банк: ':'К оплате: ')+qty(credit)+' ч' : 'Укажи время начала и окончания.';
+    if(actual)el('scCredit').textContent+=' · '+normalizeClockValue(el('scFrom').value)+'–'+normalizeClockValue(el('scTo').value)+(normalizeClockValue(el('scTo').value)<normalizeClockValue(el('scFrom').value)?' (+1 день)':'');
     if(used&&actual){
       const issue=leaveProblem(ensureMonth(workMonth),{type:'compUse',date:workDate,start:normalizeClockValue(el('scFrom').value),end:normalizeClockValue(el('scTo').value)},extraEditId);
       if(issue)el('scCredit').textContent=issue;

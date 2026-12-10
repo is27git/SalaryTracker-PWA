@@ -402,8 +402,8 @@ if (!window.salaryModules.month_archive && !window.salaryModules.failed) {
     const incoming = nextBase?.months ?? {};
     const replaced = old.filter(key => own(incoming, key)).sort();
     const removed = describeMissing ? old.filter(key => !own(incoming, key)).sort() : [];
-    return [replaced.length ? MODES[mode] + ' — заменить месяцы ' + replaced.join(', ') : '',
-      removed.length ? MODES[mode] + ' — удалить отсутствующие в копии месяцы ' + removed.join(', ') : ''].filter(Boolean);
+    return [replaced.length ? MODES[mode] + ' — заменить месяцы ' + replaced.map(monthTitle).join(', ') : '',
+      removed.length ? MODES[mode] + ' — удалить отсутствующие в копии месяцы ' + removed.map(monthTitle).join(', ') : ''].filter(Boolean);
   }
 
   function prepareImport(parsed, target) {

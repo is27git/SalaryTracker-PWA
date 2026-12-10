@@ -636,3 +636,20 @@ body[data-theme] #stFrame .st-header .st-icon-button{min-width:48px!important}
 }
 
 body.st-redesign[data-theme] dialog[id] #rcThemes button[data-scheme] small{color:inherit!important}
+
+body.st-redesign[data-theme] #stFrame #salaryModes,body.st-redesign[data-theme] #stFrame #stSettingsButton{border:none!important;background:transparent!important;box-shadow:none!important}
+#stFrame #stSettingsButton{width:48px;height:48px}
+#stFrame .st-context{flex-wrap:nowrap;gap:4px}#stFrame #stModes{flex:1 1 auto}#stFrame #salaryModes{padding:0;gap:2px}
+#stFrame #salaryModes button{padding-inline:5px}#stMonthLabel{flex:none}
+#hourSources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#hourSources>button{text-align:left;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:12px}
+#hourSources small,#labStrip small{display:block}#hourSources p{grid-column:1/-1}#hourSources button[aria-pressed=true]{border:2px solid var(--accent)}#hourSources button[aria-pressed=true]:before{content:'✓ '}
+body[data-theme] #labStrip{background:var(--card);color:var(--text);padding-inline:12px;justify-content:flex-start;border-bottom:1px solid var(--line)}#labStrip button{margin-left:auto;border-radius:24px}
+#calendarColors .closeColor{position:absolute;right:9px;top:8px;width:44px;height:44px}#calendarColors h2{padding-right:44px}#studioModes{display:flex;gap:4px}#studioModes button{flex:1}
+
+body.st-redesign[data-theme] dialog#calendarColors button.closeColor{width:44px!important;min-width:44px;max-width:44px;min-height:44px;top:3px;right:5px;border:0!important;background:transparent!important;font-size:1.6rem}
+#officialTime>button,#factCalendar{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:12px;width:100%;margin-block:5px}
+
+#themeDialog.custom-studio{width:min(96vw,550px);max-height:92dvh}
+#themeDialog.custom-studio #rcPreview{display:none}
+#themeDialog.custom-studio #rcParts{display:grid;grid-template-columns:1fr;gap:6px}
+#rcParts details{padding:10px;border:1px solid var(--line);border-radius:10px}

@@ -128,12 +128,16 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
           <button type="button" class="st-link" data-action="edit-official">${icon('document')}<span>Открыть расчётку</span>${icon('arrow')}</button>
           <button type="button" class="st-link" data-route="payroll" data-tab="comparison">${icon('compare')}<span>Сверить начисления</span>${icon('arrow')}</button>
           <button type="button" class="st-link" data-route="forecast">${icon('trend')}<span>Стоимость обычной смены</span>${icon('arrow')}</button>
+          <button type="button" class="st-link" data-route="payroll" data-tab="earnings">${icon('calculator')}<span>Начисления</span>${icon('arrow')}</button>
+          <button type="button" class="st-link" id="manualShortcut" data-route="hours-settings">${icon('gear')}<span>Ручные корректировки</span>${icon('arrow')}</button>
+          <button type="button" class="st-link" data-route="payroll" data-tab="hours">${icon('clock')}<span>Часы</span>${icon('arrow')}</button>
         </div>
       </section>
       <section data-screen="schedule" aria-labelledby="stScheduleTitle" hidden>
         <div class="st-screen-title"><h2 id="stScheduleTitle">Табель учёта времени</h2><button type="button" class="st-outline" data-route="hours-settings">Настройки часов</button></div>
         <div id="stScheduleMount"></div>
-        <div id="stReferenceSchedule" class="st-card" hidden></div>
+        <section id="officialTime" hidden><div id="officialHoursList"></div><button data-action="edit-official">Редактировать часы</button>
+        <details id="factCalendar"><summary>Справочный график Факта</summary><div id="stReferenceSchedule" class="st-card"></div></details></section>
         <div id="stCalendarLegend" class="st-legend"></div>
       </section>
       <section data-screen="journal" aria-labelledby="stJournalTitle" hidden>
@@ -284,7 +288,16 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     <div id="rcThemes"></div><div id="rcCustom"><label>Основа<select id="rcBase"></select></label><div id="rcParts"></div></div>
     <section id="rcPreview"><b></b><p></p><strong>Факт · График</strong></section><small id="rcCorrection" role="status"></small>
     <div class="rcFoot"><button>Отмена</button><button class="primary">Применить тему</button></div><button id="themeReset">Вернуть Original</button>`);
-  let draft;
+  let draft,previewMode='actual';
+  const studio=document.createElement('section');
+  studio.id='studio';studio.innerHTML='<h3>Custom Studio</h3><div id="studioModes"></div><article></article>';
+  el('rcCustom').prepend(studio);
+  function paintSample(target,t){
+    target.style.cssText='background:'+t.bg+';color:'+safe(t.ink,t.bg)+';padding:14px;border-radius:16px';
+    target.innerHTML='<small>Предпросмотр · '+modeNames[previewMode]+'</small><div style="background:'+t.card+';color:'+t.ink+';padding:14px;border-radius:12px"><small>Всего на руки</small><h2 style="color:'+t.highlight+'">48 000 ₽</h2>Рабочее время · 160 ч</div>';
+  }
+  for(const [key,label] of Object.entries(modeNames))action(el('studioModes'),label,()=>{previewMode=key;showTheme();});
+
   const options=Object.keys(schemes);
   for(const name of options){
     const [label,bg,card,accent,ink]=schemes[name];
@@ -300,16 +313,24 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     draft=JSON.parse(JSON.stringify(theme));showTheme();themeDialog.showModal();
   }
   function showTheme(){
-    const t=tokens(draft,document.body.dataset.salaryMode);
+    const t=tokens(draft,previewMode);paintSample(studio.querySelector('article'),t);
     el('rcAuto').checked=draft.auto;el('rcPreferences').hidden=!draft.auto;
     el('rcLight').value=draft.light;el('rcDark').value=draft.dark;el('rcBase').value=draft.base;
     el('rcCustom').hidden=t.name!=='Custom';
+    themeDialog.classList.toggle('custom-studio',t.name==='Custom');
+    themeDialog.querySelector('h2').textContent=t.name==='Custom'?'Custom Studio':'Тема приложения';
+    studio.querySelector('h3').textContent='Предпросмотр';
+    for(const button of el('studioModes').children)button.setAttribute('aria-pressed',String(button.textContent===modeNames[previewMode]));
     el('rcThemes').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scheme===t.name)));
     el('rcParts').replaceChildren();
     ['Фон','Карточки','Акцент','Текст'].forEach((label,i)=>{
-      const btn=action(el('rcParts'),label+' · '+draft.custom[i],()=>openColor(i));
+      const section=document.createElement('details'),head=document.createElement('summary');
+      head.textContent=label+' · '+draft.custom[i];
+      section.append(head);el('rcParts').append(section);
+      const btn=action(section,['Фон экрана','Карточки и панели','Активные элементы','Основной текст'][i]+' · Изменить',()=>openColor(i));
       btn.style.borderLeft='14px solid '+draft.custom[i];
     });
+    el('themeReset').textContent=t.name==='Custom'?'Сбросить цвета к основе':'Вернуть Original';
     const v=el('rcPreview');
     v.style.cssText='background:'+t.card+';color:'+t.ink+';border:8px solid '+t.bg;
     v.querySelector('b').textContent=t.name;
@@ -326,7 +347,10 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   }
   const [cancelTheme,confirmTheme]=themeDialog.querySelectorAll('.rcFoot button');
   cancelTheme.onclick=()=>themeDialog.close();confirmTheme.onclick=()=>saveTheme(draft);
-  el('themeReset').onclick=()=>saveTheme(initialTheme);
+  el('themeReset').onclick=()=>{
+    if(draft.name==='Custom'){draft.custom=schemes[draft.base].slice(1);showTheme();}
+    else saveTheme(initialTheme);
+  };
   calendarColors.insertAdjacentHTML('beforeend',`
     <select aria-label="Событие" id="rcEvent"></select><div id="rcTabs"><button>Светлые · 24</button><button>Стандартные · 24</button></div>
     <div id="tones"></div><p id="toneSample"></p><output id="toneName"></output>
@@ -335,6 +359,9 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     <button id="resetEvent">Сбросить цвет события</button><button id="resetColors">Сбросить палитру календаря</button>`);
   const eventSelect=el('rcEvent'),hex=el('toneHex'),visual=el('tonePicker');
   for(const [key,[label]] of Object.entries(eventColors))eventSelect.add(new Option(label,key));
+  const closeColor=action(calendarColors,'×',()=>calendarColors.close());
+  closeColor.className='closeColor';closeColor.setAttribute('aria-label','Закрыть редактор');
+  const colorDemo=document.createElement('article');calendarColors.querySelector('h2').after(colorDemo);
   let part=null;
   function preview(value){
     hex.value=value;
@@ -345,6 +372,10 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       b.setAttribute('aria-pressed',String(b.dataset.hex===code));
     });
     if(!valid){el('toneName').textContent='Введите HEX в формате #123ABC';return;}
+    if(part!==null){
+      const sampleConfig={...draft,custom:[...draft.custom]};sampleConfig.custom[part]=code;
+      paintSample(colorDemo,tokens(sampleConfig,previewMode));
+    }
     visual.value=code;
     const sample=el('toneSample'),key=eventSelect.value;
     const fg=part===null&&code===eventColors[key][1]?({off:'#24391D',day:'#69E1CF',night:'#C5C9FF',weekend:'#EDF5FB',compEarn:'#F4C77D',vacation:'#FFE0A0'}[key]||contrast(code)):contrast(code);
@@ -365,7 +396,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   }
   el('rcTabs').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>swatches(i));
   function openColor(index=null){
-    part=index;
+    part=index;colorDemo.hidden=part===null;
     for(const node of [eventSelect,el('resetEvent'),el('resetColors')])node.hidden=part!==null;
     calendarColors.querySelector('h2').textContent=part===null?'Цвета календаря':'Custom · '+['Фон','Карточки','Акцент','Текст'][part];
     eventSelect.onchange();calendarColors.showModal();
@@ -381,7 +412,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   el('toneApply').onclick=()=>{
     if(!validHex(hex.value))return;
     if(part!==null){draft.custom[part]=hex.value.toUpperCase();showTheme();}
-    else saveColors({...colors,[eventSelect.value]:hex.value.toUpperCase()});
+    else {saveColors({...colors,[eventSelect.value]:hex.value.toUpperCase()});return;}
     calendarColors.close();
   };
   el('resetEvent').onclick=()=>{const next={...colors};delete next[eventSelect.value];saveColors(next);eventSelect.onchange();};
@@ -665,7 +696,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   if(salaryLab.active){
     document.body.classList.add('in-lab');
     const strip=document.createElement('aside');strip.id='labStrip';
-    strip.innerHTML=icon('gear')+' Тестовый полигон';
+    strip.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 3h6m-5 0v7L4 20q0 1 2 1h12q2 0 2-1l-6-10V3M7 16h10"/></svg><span><b>Тестовый полигон</b><small>Рабочие данные защищены</small></span>';
     action(strip,'Выход',switchLab);document.body.prepend(strip);
     for(const id of ['monthArchiveOpen','monthArchiveSaveAll','monthArchiveSave','importBtn','exportBtn','importFile','checkApkUpdates','openBackups','openUpdates','printBtn','stPrintOfficial']){
       const node=el(id);if(node){for(const event of ['click','change'])node.addEventListener(event,e=>{e.preventDefault();e.stopImmediatePropagation();},true);node.disabled=true;node.style.setProperty('display','none','important');}
@@ -902,7 +933,14 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       const line=document.createElement('p');
       const name=calendarMarks({entries:[e]},date)[0][2];
       const night=e.start && e.end ? window.salaryNightInterval?.(e.start,e.end)||0 : 0;
-      line.textContent=name+(e.start && e.end?' · '+eventInterval(e)+' · '+Math.round(e.actualHours*60)+' мин · '+(['compEarn','compUse','overtimeComp'].includes(e.type)?'Банк':'К оплате')+' '+hoursText(e.paidHours)+(night?' · Ночные '+Math.round(night*60)+' мин':''):'');
+      line.textContent=name+(e.start && e.end?' · '+eventInterval(e)+' · '+Math.round(e.actualHours*60)+' мин · '+(['compEarn','compUse','overtimeComp'].includes(e.type)?'Банк':'К оплате')+' '+hoursText(e.paidHours)+(night?' · Интервал 22–06 '+Math.round(night*60)+' мин':''):'');
+      if(e.type==='compUse'&&e.start&&e.end){
+        const detail=window.salaryLeaveMinutes(month,e);
+        if(detail){
+          line.append(' · Обед '+Math.round(detail.actual*60-detail.minutes)+' мин · Рабочее время '+detail.minutes+' мин');
+          if(detail.kind==='night')line.append(' · Ночные по смене без обеда '+hoursText(window.salaryNightInterval(e.start,e.end,true)));
+        }
+      }
       dayInfo.append(line);
       const conflict=window.salaryLeaveProblem(month,e,e.id);
       if(conflict)line.append(' ⚠ '+conflict+' Запись сохранена без изменений.');
@@ -958,7 +996,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   const refCard=document.createElement('section');
   refCard.className='st-card st-selected';
   refCard.innerHTML='<b></b><div></div><button type="button" class="st-outline" data-route="journal">Журнал Факта · только просмотр</button>';
-  el('stCalendarLegend').before(refCard);
+  el('factCalendar').append(refCard);
   let referenceDate;
   function referenceSchedule(view) {
     const target = el('stReferenceSchedule');
@@ -1270,7 +1308,25 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     sourceNotice.textContent='Тарифные часы: '+hoursText(calc.data?.baseHours)+(current&&!byCalendar&&Object.keys(current.shiftCalendar||{}).length?' · График заполнен. Используются ручные часы.':'');
     oldCalendar.hidden = official;
     dayCard.hidden=official;refCard.hidden=!official;
-    el('stReferenceSchedule').hidden = !official;
+    el('officialTime').hidden=!official;
+    el('stScheduleTitle').textContent=official?'Рабочее время':'Табель учёта времени';
+    el('stScheduleTitle').nextElementSibling.hidden=official;
+    const nav=el('stBottom').querySelector('[data-route=schedule]');
+    if(nav.dataset.official!==String(official)){
+      nav.dataset.official=String(official);nav.innerHTML=icon(official?'clock':'calendar')+'<span>'+(official?'Часы':'График')+'</span>';
+      el('factCalendar').open=false;
+    }
+    if(official)el('manualShortcut').dataset.action='edit-official';else delete el('manualShortcut').dataset.action;
+    if(route.screen==='schedule'&&official){
+      const fact=calculatedMonth(view.factMonth,view.month).data;
+      const list=el('officialHoursList');list.replaceChildren();
+      for(const [key,label] of workHours.filter(([key])=>!['paidTotal','totalHours'].includes(key))){
+        const [value,status]=shownOfficial(view,key);
+        const delta=value==null||fact?.[key]==null?undefined:value-fact[key];
+        list.append(infoRow(label,hoursText(value),status+' · Факт '+hoursText(fact?.[key])+' · Разница '+hoursText(delta)));
+      }
+    }
+    el('stCalendarLegend').hidden=official;restNote.hidden=official;
     el('stJournalMount').hidden = official;
     el('stReferenceJournal').hidden = !official;
     el('stJournalEntry').hidden = official;
