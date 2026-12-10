@@ -39,7 +39,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-13 4h2m4 0h2m-8 3h2"/>',
     journal: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M3 7h4m-4 5h4m-4 5h4m3-10h6m-6 5h6m-6 5h4"/>',
     calculator: '<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8 7h8m-8 4h.1m3.9 0h.1m3.9 0h.1M8 15h.1m3.9 0h.1m3.9 0h.1M8 18h.1m3.9 0h.1m3.9 0h.1"/>',
-    gear: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.6 2.2 2 .9 2-.9 2 3.5-1.6 1.6.2 2.2 1.9 1.5-2 3.5-2.2-.6-1.9 1.3-.3 2.3h-4l-.4-2.3-2-1-2.2.7-2-3.5 1.7-1.5-.1-2.2-1.6-1.6 2-3.5 2.2.7 1.9-1.3z" transform="translate(1 .2)"/>',
+    gear: '<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.09a2 2 0 0 1 1 1.74v.5a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></g>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     wallet:'<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M4 7V5l13-3v4m4 5h-6v5h6"/>',
     earn:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-9 2v6m-3-3h6"/>',
@@ -120,9 +120,9 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
         </div>
         <div id="stHomeMetrics" class="st-metrics">
           <button class="st-card st-stat" data-route="payroll" data-tab="hours" type="button">${icon('clock')}<span>Рабочие часы</span><b id="stHomeHours">—</b></button>
-          <button class="st-card st-stat st-night" data-route="payroll" data-tab="hours" type="button">${icon('moon')}<span>Ночные часы</span><b id="stHomeNights">—</b></button>
+          <button class="st-card st-stat" data-route="payroll" data-tab="hours" type="button">${icon('calendar')}<span>Выходные часы</span><b id="stHomeWeekend">—</b></button>
           <button class="st-card st-stat" data-route="bank" type="button">${icon('bank')}<span>Банк отгулов</span><b id="stHomeBank">—</b></button>
-          <button class="st-card st-stat" data-route="meals" type="button">${icon('meal')}<span>Обеды</span><b id="stHomeMeals">—</b></button>
+          <button class="st-card st-stat" data-route="payroll" data-tab="hours" type="button">${icon('clock')}<span>Сверхурочные часы</span><b id="stHomeOvertime">—</b></button>
         </div>
         <div class="st-actions-list">
           <button id="stHomeEntry" type="button" class="st-button st-primary" data-action="new-entry">${icon('plus')} Добавить запись</button>
@@ -132,6 +132,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
           <button type="button" class="st-link" data-route="payroll" data-tab="earnings">${icon('calculator')}<span>Начисления</span>${icon('arrow')}</button>
           <button type="button" class="st-link" id="manualShortcut" data-route="hours-settings">${icon('gear')}<span>Ручные корректировки</span>${icon('arrow')}</button>
           <button type="button" class="st-link" data-route="payroll" data-tab="hours">${icon('clock')}<span>Часы</span>${icon('arrow')}</button>
+          <button type="button" class="st-link" data-route="meals">${icon('meal')}<span>Обеды</span>${icon('arrow')}</button>
         </div>
       </section>
       <section data-screen="schedule" aria-labelledby="stScheduleTitle" hidden>
@@ -1204,11 +1205,22 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
       all.append(infoRow(label, moneyText(value), hint));
     }
     const [officialHours] = record('totalHours');
-    const [nights] = record('nightHours');
+    const completed = app.months[view.month]?.entries || [];
+    function workedHours(field, types) {
+      if (official) return view.official[field]?.source === 'official' ? view.official[field].value : undefined;
+      let total = 0;
+      for (const row of completed) {
+        if (!types.includes(row.type)) continue;
+        if (row.actualHours != null && Number.isFinite(Number(row.actualHours))) total += Number(row.actualHours);
+        else if (row.start && row.end) total += durationHours(row.start,row.end);
+        else return undefined;
+      }
+      return total;
+    }
     el('stHomeHours').textContent = hoursText(official ? officialHours : calc.empty ? undefined : calc.data?.paidTotal);
-    el('stHomeNights').textContent = hoursText(nights);
+    el('stHomeWeekend').textContent = hoursText(workedHours('weekendHours',['weekend','compEarn']));
     el('stHomeBank').textContent = hoursText(official ? undefined : calc.data?.compBalance);
-    el('stHomeMeals').textContent = official || calc.data == null ? '—' : qty(calc.data.mealCount);
+    el('stHomeOvertime').textContent = hoursText(workedHours('overtimeHours',['overtime','overtimeComp']));
     el('stHomeEntry').hidden = official;
   }
 
@@ -1408,6 +1420,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     }
     forecastNote.hidden = !official;
     paintEntryPreview();
+    if (window.salaryModules.redesign === 'ready') document.documentElement.dataset.salaryReady = '1';
   }
 
   function queuePaint() {

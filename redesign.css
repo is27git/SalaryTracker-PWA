@@ -660,3 +660,8 @@ body.st-redesign[data-theme] dialog#calendarColors button.closeColor{width:44px!
 #stPendingWork h3, #stPendingWork p { margin: 0 0 6px; }
 #stPendingWork > div + div { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
 #stPendingWork button { min-height: 44px; margin: 2px 6px 0 0; padding: 6px 12px; }
+
+body[data-theme] #stFrame #stSettingsButton {color:var(--page-accent)!important}
+#stFrame #stSettingsButton svg {width:24px;height:24px}
+#stFrame #stSettingsButton:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
+#stFrame #stSettingsButton:active svg {transform:scale(.92)}
