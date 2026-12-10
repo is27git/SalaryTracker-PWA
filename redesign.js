@@ -569,10 +569,20 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
   const vacation = el('vacationPayment');
   if (vacation) deductionSettings.append(vacation);
 
-  const baseTime = detail('Источники часов', workSettings, true);
+  const sources=document.createElement('section');
+  sources.id='hourSources';workSettings.append(sources);
+  for(const [enabled,title,description] of [[true,'По графику','Тарифные часы из табеля'],[false,'Вручную','Тарифные часы из параметров месяца']]){
+    const button=action(sources,title,()=>{
+      el('scUse').checked=enabled;el('scUse').dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    button.dataset.calendar=String(enabled);
+    const note=document.createElement('small');note.textContent=description;button.append(note);
+  }
+  const sourceNotice=document.createElement('p');sources.append(sourceNotice);
+  const baseTime = detail('Расширенные настройки часов', workSettings);
   moveFields(baseTime, ['scUse','payrollHours','baseHours','weekendHours','overtimeHours']);
   const calendarHelp = el('scHelp');
-  baseTime.append(calendarHelp);
+  baseTime.append(calendarHelp);el('scUse').closest('label').hidden=true;
   moveFields(detail('Ночные', workSettings, true), ['nightAutoToggle','nightShifts','nightHoursPerShift','nightHoursActual']);
   const nightInfo = el('nightAutoExplanation');
   if (nightInfo) workSettings.append(nightInfo);
@@ -1109,6 +1119,7 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     const record = key => official ? shownOfficial(view, key) : [calc.empty ? undefined : calc.data?.[key], ''];
     const [total, status] = record('totalInHand');
     el('stHomeSource').textContent = official ? 'Расчётка' : view.mode === 'plan' ? 'Прогноз по плану' : 'Расчёт по факту';
+    if(!official)el('stHomeSource').textContent+=' · '+(app.months[view.month]?.useShiftCalendar?'По графику':'Вручную');
     el('stHomeTotal').textContent = moneyText(total);
     el('stHomeTotalStatus').textContent = status || (calc.empty ? 'За этот месяц пока нет начислений.' : '');
     const all = el('stHomeAll');
@@ -1253,6 +1264,10 @@ if (!window.salaryModules.redesign && !window.salaryModules.failed) {
     const monthDate = new Date(view.month + '-15T12:00:00');
     el('stMonthValue').textContent = new Intl.DateTimeFormat('ru-RU', {month:'short', year:'numeric'})
       .format(monthDate).replace(/\s*г\.$/, '');
+    const current=app.months[view.month];
+    const byCalendar=!!current?.useShiftCalendar;
+    for(const button of sources.querySelectorAll('button'))button.setAttribute('aria-pressed',String((button.dataset.calendar==='true')===byCalendar));
+    sourceNotice.textContent='Тарифные часы: '+hoursText(calc.data?.baseHours)+(current&&!byCalendar&&Object.keys(current.shiftCalendar||{}).length?' · График заполнен. Используются ручные часы.':'');
     oldCalendar.hidden = official;
     dayCard.hidden=official;refCard.hidden=!official;
     el('stReferenceSchedule').hidden = !official;

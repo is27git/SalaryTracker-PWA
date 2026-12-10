@@ -136,6 +136,7 @@ if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
     const existed = !!app.months[key];
     const month = prevEnsureMonth(key);
     if (!existed) {
+      month.useShiftCalendar = true;
       month.params.nightAutoV45 = true;
       month.params.nightHoursPerShift = FULL_NIGHT_PAID;
     }
