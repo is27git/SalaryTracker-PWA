@@ -1,108 +1,218 @@
+// One installation per document, including all independent legacy closures.
+window.salaryModules ??= Object.create(null);
+if (!window.salaryModules.night_patch && !window.salaryModules.failed) {
+  window.salaryModules.night_patch = 'loading';
+  try {
 (() => {
   if (window.__salaryNightV46) return;
   window.__salaryNightV46 = true;
 
   const FULL_NIGHT_PAID = 7.5;
+  const DAY_MINUTES = 1440;
   const REGULAR_BREAK_TEXT = 'штатная ночь 19:00–07:00; доплата 22:00–06:00 минус обед 23:00–23:30';
 
   function clockMin(v) {
     const s = typeof normalizeClockValue === 'function' ? normalizeClockValue(v) : String(v || '');
-    if (!/^\d{2}:\d{2}$/.test(s)) return null;
+    if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s)) return null;
     const [h,m] = s.split(':').map(Number);
     return h * 60 + m;
   }
-  function overlap(a,b,x,y) { return Math.max(0, Math.min(b,y) - Math.max(a,x)); }
-  function interval(start,end) {
-    let a=clockMin(start),b=clockMin(end);
-    if(a===null||b===null||a===b)return null;
-    if(b<a)b+=1440;
-    return [a,b];
-  }
-  function paidNightOverlap(start,end) {
-    const iv=interval(start,end); if(!iv)return 0;
-    const [a,b]=iv,segments=[[0,360],[1320,1380],[1410,1800]];
-    let mins=0; for(const [x,y] of segments)mins+=overlap(a,b,x,y);
-    return round2(mins/60);
-  }
-  function weekendNightOverlap(start,end) {
-    const iv=interval(start,end); if(!iv)return 0;
-    const [a,b]=iv,segments=[[0,360],[1320,1440],[1440,1800]];
-    let mins=0; for(const [x,y] of segments)mins+=overlap(a,b,x,y);
-    return round2(Math.min(480,mins)/60);
-  }
-  function nightReduction(entries){return round2((entries||[]).reduce((s,e)=>e&&e.type==='compUse'?s+paidNightOverlap(e.start,e.end):s,0));}
-  function weekendNightHours(entries){return round2((entries||[]).reduce((s,e)=>e&&e.type==='weekend'?s+weekendNightOverlap(e.start,e.end):s,0));}
 
-  Object.entries(app.months||{}).forEach(([key,m])=>{
-    if(!m||!m.params)return;
-    m.params.nightHoursPerShift=FULL_NIGHT_PAID;
-    if(m.params.nightAutoV45===undefined)m.params.nightAutoV45=key>=browserMonth();
+  function clockInterval(start, end) {
+    const from = clockMin(start), to = clockMin(end);
+    if (from === null || to === null || from === to) return null;
+    return [from, to < from ? to + DAY_MINUTES : to];
+  }
+
+  function dateOffset(date) {
+    return Date.parse(date + 'T00:00:00Z') / 60000;
+  }
+
+  function datedIntervals(entries, accepts, shiftDated = false) {
+    const ranges = [];
+    for (const entry of entries) {
+      if (!accepts(entry)) continue;
+      const time = clockInterval(entry.start, entry.end);
+      const day = dateOffset(entry.date);
+      if (!time || !Number.isFinite(day)) continue;
+      // Morning leave is recorded against the date the regular shift started.
+      const offset = shiftDated && time[0] < 420 ? day + DAY_MINUTES : day;
+      ranges.push(time.map(minute => offset + minute));
+    }
+    return ranges;
+  }
+
+  function mergeIntervals(ranges) {
+    const merged = [];
+    for (const [start, end] of [...ranges].sort(([a], [b]) => a - b)) {
+      const last = merged.at(-1);
+      if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    return merged;
+  }
+
+  function nightIntervals([start, end], regularBreak = false) {
+    const result = [];
+    const windows = regularBreak ? [[1320, 1380], [1410, 1800]] : [[1320, 1800]];
+    const first = Math.floor(start / DAY_MINUTES) * DAY_MINUTES - DAY_MINUTES;
+    for (let day = first; day + 1320 < end; day += DAY_MINUTES) {
+      for (const [lo, hi] of windows) {
+        const from = Math.max(start, day + lo), to = Math.min(end, day + hi);
+        if (from < to) result.push([from, to]);
+      }
+    }
+    return result;
+  }
+
+  window.salaryNightInterval = (start, end, regularBreak = false) => {
+    const range = clockInterval(start, end);
+    return range ? duration(nightIntervals(range,regularBreak)) : 0;
+  };
+
+  function duration(ranges) {
+    return ranges.reduce((minutes, [start, end]) => minutes + end - start, 0) / 60;
+  }
+
+  function subtractIntervals(ranges, sortedCuts) {
+    const result = [];
+    for (const [from, end] of ranges) {
+      let start = from;
+      for (const [x, y] of sortedCuts) {
+        if (y <= start) continue;
+        if (x >= end) break;
+        if (start < x) result.push([start, x]);
+        start = y;
+        if (start >= end) break;
+      }
+      if (start < end) result.push([start, end]);
+    }
+    return result;
+  }
+
+  function isPaidExtra(entry) {
+    return entry.type === 'weekend' || entry.type === 'overtime';
+  }
+
+  function nightCoverage(entries, calendar) {
+    const extra = mergeIntervals(datedIntervals(entries, isPaidExtra).flatMap(range => nightIntervals(range)));
+    const leave = mergeIntervals(datedIntervals(entries, entry => entry.type === 'compUse', !!calendar));
+    const regular = mergeIntervals((calendar?.nightDates ?? []).flatMap(date => {
+      const day = dateOffset(date);
+      return nightIntervals([day + 1140, day + 1860], true);
+    }));
+    return {extra, leave, regular, worked: subtractIntervals(regular, leave)};
+  }
+
+  function priorNightCoverage(month, context) {
+    const {months, monthKey} = context ?? {months: app.months, monthKey: currentMonth};
+    if (month !== months[monthKey]) return [];
+    const previous = months[prevMonthKey(monthKey)];
+    if (!previous) return [];
+    const boundary = dateOffset(monthKey + '-01');
+    const {extra, worked} = nightCoverage(previous.entries || [], calendarFor(previous));
+    return mergeIntervals([...extra, ...worked].filter(([, end]) => end > boundary));
+  }
+
+  function nightTotals(params, entries, calendar, month, context) {
+    const shifts = calendar?.nights ?? Math.max(0, num(params.nightShifts));
+    const base = shifts * FULL_NIGHT_PAID;
+    const {extra, leave, worked} = nightCoverage(entries, calendar);
+    const reduction = calendar
+      ? Math.max(0, base - duration(worked))
+      : Math.min(base, duration(leave.flatMap(range => nightIntervals(range, true))));
+    // Only the additional minutes outside work already credited are payable here.
+    const alreadyWorked = mergeIntervals([...worked, ...priorNightCoverage(month, context)]);
+    const extraHours = duration(subtractIntervals(extra, alreadyWorked));
+    return {base, reduction, extra: extraHours, hours: base - reduction + extraHours};
+  }
+
+  const nightAuto = (params, key = currentMonth) => params.nightAutoV45 ?? (key >= browserMonth());
+  const calendarFor = month => month?.useShiftCalendar ? window.salaryShiftTotals?.(month) : null;
+
+  if (typeof defaults !== 'undefined') defaults.nightHoursPerShift = FULL_NIGHT_PAID;
+  const prevEnsureMonth = ensureMonth;
+  ensureMonth = function(key) {
+    const existed = !!app.months[key];
+    const month = prevEnsureMonth(key);
+    if (!existed) {
+      month.useShiftCalendar = true;
+      month.params.nightAutoV45 = true;
+      month.params.nightHoursPerShift = FULL_NIGHT_PAID;
+    }
+    return month;
+  };
+
+  const actualInput = el('nightHoursActual');
+  const perShiftInput = el('nightHoursPerShift');
+  const shiftsInput = el('nightShifts');
+  if (perShiftInput) {
+    perShiftInput.value = '7,5';
+    perShiftInput.readOnly = true;
+    const label = perShiftInput.closest('label');
+    const spans = label ? label.querySelectorAll('.label span') : [];
+    if (spans[0]) spans[0].textContent = 'Оплачиваемых ночных часов за штатную ночь';
+    if (spans[1]) spans[1].textContent = REGULAR_BREAK_TEXT;
+    else if (label && label.querySelector('.label')) {
+      const hint = document.createElement('span'); hint.className='hint'; hint.textContent=REGULAR_BREAK_TEXT; label.querySelector('.label').appendChild(hint);
+    }
+  }
+  if (actualInput) {
+    const label = actualInput.closest('label');
+    const spans = label ? label.querySelectorAll('.label span') : [];
+    if (spans[0]) spans[0].textContent = 'Ночных часов всего';
+    const formula = 'авто: смены × 7,5 + оплаченные выходы и сверхурочные − ночной отгул';
+    if (spans[1]) spans[1].textContent = formula;
+    else if (label && label.querySelector('.label')) {
+      const hint = document.createElement('span'); hint.className='hint'; hint.textContent=formula; label.querySelector('.label').appendChild(hint);
+    }
+    if (!el('nightAutoToggle')) {
+      const autoLabel = document.createElement('label');
+      autoLabel.innerHTML = '<div class="label"><span>Авторасчёт ночных</span><span class="hint">отдельно от календаря и ручных часов выходных и сверхурочных</span></div><select id="nightAutoToggle"><option value="1">Включён</option><option value="0">Ручной режим</option></select>';
+      label.insertAdjacentElement('afterend', autoLabel);
+    }
+  }
+
+  const stats = document.querySelector('.ledger-stats');
+  if (stats && !el('logNightBase')) {
+    stats.insertAdjacentHTML('beforeend', '<div class="stat"><span>Ночные по графику</span><b id="logNightBase">0 ч</b></div><div class="stat"><span>Ночные за дополнительные выходы</span><b id="logNightWeekend">0 ч</b></div><div class="stat"><span>Ночные снято отгулами</span><b id="logNightReduction">0 ч</b></div>');
+  } else if (stats && !el('logNightWeekend')) {
+    const baseStat = el('logNightBase')?.closest('.stat');
+    if (baseStat) baseStat.insertAdjacentHTML('afterend','<div class="stat"><span>Ночные за дополнительные выходы</span><b id="logNightWeekend">0 ч</b></div>');
+  }
+
+  const paidHoursText = new Intl.NumberFormat('ru-RU', {
+    minimumFractionDigits: 1, maximumFractionDigits: 1
   });
-  if(typeof defaults!=='undefined')defaults.nightHoursPerShift=FULL_NIGHT_PAID;
+  const decimalText = value => String(value).replace('.', ',');
+  const manualHours = el('payrollHours');
+  const hourSource = document.createElement('span');
+  hourSource.className = 'small';
+  manualHours.closest('label').append(hourSource);
+  const manualCardHint = manualHours.closest('.card')?.querySelector('.card-head .small');
+  if (manualCardHint) manualCardHint.textContent = 'Источники часов указаны в форме';
 
-  const prevEnsureMonth=ensureMonth;
-  ensureMonth=function(key){const existed=!!app.months[key],m=prevEnsureMonth(key);if(!existed&&m&&m.params){m.params.nightAutoV45=true;m.params.nightHoursPerShift=FULL_NIGHT_PAID;}return m;};
+  const baseEffective = effectiveParams;
+  effectiveParams = function(params, entries, month = app.months[currentMonth], context) {
+    const calendar = calendarFor(month);
+    const p = baseEffective(calendar ? {...params, baseHours: calendar.hours} : params, entries);
+    if (calendar) p.nightShifts = calendar.nights;
+    if (nightAuto(params, context?.monthKey)) p.nightHoursActual = nightTotals(params, entries, calendar, month, context).hours;
+    return p;
+  };
 
-  const actualInput=el('nightHoursActual'),perShiftInput=el('nightHoursPerShift'),shiftsInput=el('nightShifts');
-  if(perShiftInput){
-    perShiftInput.value='7,5';perShiftInput.readOnly=true;
-    const label=perShiftInput.closest('label'),spans=label?label.querySelectorAll('.label span'):[];
-    if(spans[0])spans[0].textContent='Оплачиваемых ночных часов за штатную ночь';
-    if(spans[1])spans[1].textContent=REGULAR_BREAK_TEXT;
-    else if(label&&label.querySelector('.label')){const hint=document.createElement('span');hint.className='hint';hint.textContent=REGULAR_BREAK_TEXT;label.querySelector('.label').appendChild(hint);}
-  }
-  if(actualInput){
-    const label=actualInput.closest('label'),spans=label?label.querySelectorAll('.label span'):[],formula='авто: смены × 7,5 + ночные выходных − ночной отгул';
-    if(spans[0])spans[0].textContent='Ночных часов всего';
-    if(spans[1])spans[1].textContent=formula;
-    else if(label&&label.querySelector('.label')){const hint=document.createElement('span');hint.className='hint';hint.textContent=formula;label.querySelector('.label').appendChild(hint);}
-    if(!el('nightAutoToggle')){const autoLabel=document.createElement('label');autoLabel.innerHTML='<div class="label"><span>Авторасчёт ночных</span><span class="hint">штатные ночи + выходные за оплату − отгулы</span></div><select id="nightAutoToggle"><option value="1">Включён</option><option value="0">Ручной режим</option></select>';label.insertAdjacentElement('afterend',autoLabel);}
-  }
-
-  const stats=document.querySelector('.ledger-stats');
-  if(stats&&!el('logNightBase'))stats.insertAdjacentHTML('beforeend','<div class="stat"><span>Ночные по графику</span><b id="logNightBase">0 ч</b></div><div class="stat"><span>Ночные из выходных</span><b id="logNightWeekend">0 ч</b></div><div class="stat"><span>Ночные снято отгулами</span><b id="logNightReduction">0 ч</b></div>');
-  else if(stats&&!el('logNightWeekend')){const baseStat=el('logNightBase')?.closest('.stat');if(baseStat)baseStat.insertAdjacentHTML('afterend','<div class="stat"><span>Ночные из выходных</span><b id="logNightWeekend">0 ч</b></div>');}
-
-  function modeFor(p){return el('nightAutoToggle')?el('nightAutoToggle').value==='1':p&&p.nightAutoV45===true;}
-  function syncNightHours(save=true){
-    if(!currentMonth)return null;
-    const m=ensureMonth(currentMonth),p=m.params,auto=modeFor(p);
-    p.nightAutoV45=auto;p.nightHoursPerShift=FULL_NIGHT_PAID;if(perShiftInput)perShiftInput.value='7,5';
-    const shifts=Math.max(0,num(shiftsInput?shiftsInput.value:p.nightShifts));
-    const base=round2(shifts*FULL_NIGHT_PAID),weekend=weekendNightHours(m.entries||[]),reduction=round2(Math.min(base,(m.useShiftCalendar && window.salaryShiftTotals ? window.salaryShiftTotals(m).reduction : nightReduction(m.entries || [])))),actual=round2(Math.max(0,base-reduction)+weekend);
-    if(auto){p.nightShifts=shifts;p.nightHoursActual=actual;if(actualInput)actualInput.value=String(actual).replace('.',',');}
-    if(actualInput)actualInput.readOnly=auto;
-    if(el('logNightBase'))el('logNightBase').textContent=qty(base)+' ч';
-    if(el('logNightWeekend'))el('logNightWeekend').textContent=weekend?'+'+qty(weekend)+' ч':'0 ч';
-    if(el('logNightReduction'))el('logNightReduction').textContent=reduction?'−'+qty(reduction)+' ч':'0 ч';
-    if(save)saveApp();
-    return {auto,base,weekend,reduction,actual};
-  }
-
-  // Compare the same month with and without this journal row.
   function journalImpact(params, entries, remaining) {
-    const month = ensureMonth(currentMonth);
-    function scenario(rows) {
-      const p = {...params};
-      const plan = month.useShiftCalendar && window.salaryShiftTotals
-        ? window.salaryShiftTotals({...month, entries: rows}) : null;
-      if (plan) p.baseHours = plan.hours;
-      const base = (plan ? plan.nights : num(p.nightShifts)) * FULL_NIGHT_PAID;
-      const loss = plan ? plan.reduction : nightReduction(rows);
-      const nights = Math.max(0, base - loss) + weekendNightHours(rows);
-      return {effective: effectiveParams(p, rows), nights};
+    const sources = aggregate(entries);
+    const full = effectiveParams(params, entries);
+    const without = effectiveParams(params, remaining);
+    if (!params.payrollHours) {
+      // Removing the final entry compares against zero from the same journal source.
+      const totals = aggregate(remaining);
+      if (sources.weekendCount) without.weekendHours = totals.weekend;
+      if (sources.overtimeCount) without.overtimeHours = totals.overtime;
     }
-    const withRow = scenario(entries), withoutRow = scenario(remaining);
-    if (params.nightAutoV45) {
-      withRow.effective.nightHoursActual = withRow.nights;
-      withoutRow.effective.nightHoursActual = withoutRow.nights;
-    } else {
-      // Forecast the marginal night premium even with a manual monthly total.
-      const delta = withRow.nights - withoutRow.nights;
-      withoutRow.effective.nightHoursActual = Math.max(0,num(params.nightHoursActual) - delta);
-      withRow.effective.nightHoursActual = withoutRow.effective.nightHoursActual + delta;
-    }
-    return round2(calculate(withRow.effective).totalInHand - calculate(withoutRow.effective).totalInHand);
+    const forecastTax = {taxActual: 0, taxActualV35: 0};
+    return round2(calculate(full, forecastTax).totalInHand - calculate(without, forecastTax).totalInHand);
   }
   entryImpact = (entry, params, entries) =>
     journalImpact(params, entries, entries.filter(e => e.id !== entry.id));
@@ -112,45 +222,205 @@
     const impact = journalImpact(params, entries, []);
     const output = el('journalNetImpact');
     output.textContent = (impact >= 0 ? '+' : '') + money(impact);
+    if (impact === 0 && entries.length && params.payrollHours) {
+      output.append(' · Выходные и сверхурочные заданы вручную. Записи не меняют эти часы.');
+    }
     output.className = impact >= 0 ? 'positive' : 'danger';
   };
 
-  const prevReadParams=readParams;
-  readParams=function(){const p=prevReadParams(),old=app.months?.[currentMonth]?.params;p.nightAutoV45=el('nightAutoToggle')?el('nightAutoToggle').value==='1':!!old?.nightAutoV45;p.nightHoursPerShift=FULL_NIGHT_PAID;return p;};
-  const prevWriteParams=writeParams;
-  writeParams=function(p){prevWriteParams(p);if(perShiftInput)perShiftInput.value='7,5';if(el('nightAutoToggle'))el('nightAutoToggle').value=p?.nightAutoV45===true?'1':'0';if(actualInput)actualInput.readOnly=p?.nightAutoV45===true;};
-
-  function appendNightNote(){
-    if(!el('durationNote'))return;
-    const type=el('entryType')?.value;
-    if(type==='compUse'){
-      const cut=paidNightOverlap(el('entryStart')?.value,el('entryEnd')?.value);
-      if(cut>0)el('durationNote').textContent+=` Ночные автоматически уменьшатся на ${qty(cut)} ч; для штатной ночи обед 23:00–23:30 уже учтён.`;
-    }else if(type==='weekend'){
-      const add=weekendNightOverlap(el('entryStart')?.value,el('entryEnd')?.value);
-      if(add>0)el('durationNote').textContent+=` В ночные автоматически добавится ${qty(add)} ч; в выходной обед не вычитается, максимум 8 ч за ночь.`;
+  const prevReadParams = readParams;
+  readParams = function() {
+    const p = prevReadParams();
+    const month = app.months[currentMonth];
+    const old = month?.params;
+    p.nightAutoV45 = el('nightAutoToggle').value === '1';
+    if (p.nightAutoV45) p.nightHoursActual = old?.nightHoursActual ?? 0;
+    if (month?.useShiftCalendar) {
+      p.baseHours = old?.baseHours ?? defaults.baseHours;
+      p.nightShifts = old?.nightShifts ?? defaults.nightShifts;
     }
+    return p;
+  };
+
+  const prevWriteParams = writeParams;
+  writeParams = function(p) {
+    prevWriteParams(p);
+    perShiftInput.value = '7,5';
+    el('nightAutoToggle').value = nightAuto(p) ? '1' : '0';
+    actualInput.readOnly = nightAuto(p);
+  };
+
+  const previousRenderPrint = renderPrint;
+  renderPrint = function(params, entries, effective, result) {
+    previousRenderPrint(params, entries, effective, result);
+    const month = app.months[currentMonth];
+    const calendar = calendarFor(month);
+    const nights = nightTotals(params, entries, calendar, month);
+    const auto = nightAuto(params);
+    actualInput.readOnly = auto;
+    if (auto) actualInput.value = paidHoursText.format(effective.nightHoursActual);
+    el('baseHours').readOnly = shiftsInput.readOnly = !!calendar;
+    if (calendar) {
+      el('baseHours').value = paidHoursText.format(calendar.hours);
+      shiftsInput.value = decimalText(calendar.nights);
+    }
+    const totals = aggregate(entries);
+    const source = count => params.payrollHours || !count ? 'вручную' : 'из журнала';
+    hourSource.textContent = 'Для начислений · выходные ' + source(totals.weekendCount)
+      + ', сверхурочные ' + source(totals.overtimeCount);
+    el('logNightBase').textContent = qty(nights.base) + ' ч';
+    el('logNightWeekend').textContent = qty(nights.extra) + ' ч';
+    el('logNightReduction').textContent = nights.reduction ? '−' + qty(nights.reduction) + ' ч' : '0 ч';
+    const paid = [effective.baseHours, effective.weekendHours, effective.overtimeHours,
+      result.nightHours, result.totalHours];
+    const ids = ['effectiveBaseHours', 'effectiveWeekendHours', 'effectiveOvertimeHours',
+      'nightHoursOut', 'totalHours'];
+    const printHours = el('printReport').querySelectorAll('.p-summary .p-box b');
+    const printIndexes = [2, 3, 4, 6];
+    ids.forEach((id, index) => {
+      const value = paidHoursText.format(paid[index]) + ' ч';
+      el(id).textContent = value;
+      const box = printHours[printIndexes[index]];
+      if (box) box.textContent = value;
+    });
+  };
+
+  el('nightAutoToggle').addEventListener('change', () => {
+    const params = ensureMonth(currentMonth).params;
+    if (el('nightAutoToggle').value === '0') {
+      actualInput.value = decimalText(params.nightHoursActual ?? 0);
+    }
+    render();
+  });
+  for (const input of [shiftsInput, perShiftInput]) {
+    input.addEventListener('input', event => {
+      // The original helper writes to the manual night field whenever shifts change.
+      event.stopImmediatePropagation();
+      render();
+    }, true);
   }
-  const prevUpdateDuration=updateDuration;
-  updateDuration=function(){prevUpdateDuration();appendNightNote();};
-  ['entryStart','entryEnd','entryType'].forEach(id=>el(id)?.addEventListener('input',()=>setTimeout(appendNightNote,0)));
 
-  const prevRender=render;
-  render=function(){const p=app.months?.[currentMonth]?.params;if(p?.nightAutoV45===true||el('nightAutoToggle')?.value==='1')syncNightHours(false);prevRender();const r=syncNightHours(false);if(r&&el('nightAutoToggle'))el('nightAutoToggle').value=r.auto?'1':'0';};
+  function appendNightNote() {
+    const type = el('entryType').value;
+    if (type !== 'compUse' && type !== 'weekend' && type !== 'overtime') return;
+    const time = clockInterval(el('entryStart').value, el('entryEnd').value);
+    const hours = time ? duration(nightIntervals(time, type === 'compUse')) : 0;
+    if (!hours) return;
+    el('durationNote').textContent += type === 'compUse'
+      ? ' Возможное уменьшение ночных за отгул: ' + qty(hours) + ' ч.'
+      : ' Пересечение с ночным временем: ' + qty(hours) + ' ч.';
+  }
+  const prevUpdateDuration = updateDuration;
+  updateDuration = function() { prevUpdateDuration(); appendNightNote(); };
+  for (const id of ['entryStart', 'entryEnd']) {
+    el(id).addEventListener('input', () => setTimeout(appendNightNote, 0));
+  }
 
-  el('nightAutoToggle')?.addEventListener('change',()=>{const m=ensureMonth(currentMonth);m.params.nightAutoV45=el('nightAutoToggle').value==='1';syncNightHours(true);render();});
-  shiftsInput?.addEventListener('input',()=>{const m=ensureMonth(currentMonth);m.params.nightAutoV45=true;if(el('nightAutoToggle'))el('nightAutoToggle').value='1';syncNightHours(true);});
+  // Keep the paid amount as entered. Auto-filled new records use the original minutes.
+  let manualEntryHours;
+  const entryHoursInput = el('entryPaidHours');
+  entryHoursInput.addEventListener('input', () => { manualEntryHours = entryHoursInput.value; });
+  const beforeEntryMode = updateEntryMode;
+  updateEntryMode = function(force) {
+    beforeEntryMode(force);
+    if (manualEntryHours !== undefined) entryHoursInput.value = manualEntryHours;
+  };
+  for (const id of ['entryStart', 'entryEnd', 'entryType']) {
+    el(id).addEventListener(id === 'entryType' ? 'change' : 'input', () => {
+      manualEntryHours = undefined;
+    }, true);
+  }
+  const beforeReset = resetEntryForm;
+  resetEntryForm = function() {
+    manualEntryHours = undefined;
+    beforeReset();
+  };
+  const beforeEdit = editEntry;
+  editEntry = function(id) {
+    manualEntryHours = undefined;
+    beforeEdit(id);
+    const entry = ensureMonth(currentMonth).entries.find(row => row.id === id);
+    if (entry && isPaidExtra(entry)) {
+      manualEntryHours = decimalText(entry.paidHours ?? 0);
+      entryHoursInput.value = manualEntryHours;
+    }
+  };
+  const beforeValidate = validateEntry;
+  validateEntry = function() {
+    const data = beforeValidate();
+    if (data && isPaidExtra(data)) {
+      const time = clockInterval(data.start, data.end);
+      if (time) {
+        data.actualHours = (time[1] - time[0]) / 60;
+        if (manualEntryHours === undefined) data.paidHours = data.actualHours;
+      }
+    }
+    return data;
+  };
 
-  const note=document.createElement('div');note.className='verified';note.style.marginTop='12px';note.id='nightAutoExplanation';
-  note.innerHTML='<b>Авторасчёт ночных:</b> штатная дневная смена <b>08:00–20:00</b>, штатная ночная <b>19:00–07:00</b>. Ночная доплата — только за <b>22:00–06:00</b>. Штатная полная ночь даёт <b>7,5 ч</b> (минус обед 23:00–23:30). Для «Выходной — за оплату» считаем фактическое пересечение с 22:00–06:00 <b>без вычета обеда</b>, максимум <b>8 ч</b>. «Отгул — использован» уменьшает ночные только в своей части окна 22:00–06:00.';
-  const ledger=document.querySelector('.ledger .body')||document.querySelector('section.card .body'),oldNote=document.getElementById('nightAutoExplanation');
-  if(oldNote)oldNote.replaceWith(note);else if(ledger)ledger.appendChild(note);
+  const explanation = document.createElement('div');
+  explanation.className = 'verified';
+  explanation.id = 'nightAutoExplanation';
+  explanation.textContent = 'Ночная доплата действует с 22:00 до 06:00. Штатная ночь даёт 7,5 ч с учётом обеда 23:00–23:30. Выходные и сверхурочные за оплату учитываются по времени пересечения. Использованный ночной отгул уменьшает доплату.';
+  const oldExplanation = el('nightAutoExplanation');
+  if (oldExplanation) oldExplanation.replaceWith(explanation);
+  else document.querySelector('.ledger .body')?.append(explanation);
 
-  const footer=document.querySelector('.footer');
-  if(footer)footer.textContent='PWA 6.9 · штатная ночь 7,5 ч · выходные: ночные по факту до 8 ч · авто-коррекция по отгулам · архив месяцев · PDF.';
+  const section = el('extraHours')?.closest('.weekend');
+  if (!section) return;
+  const label = document.createElement('label');
+  label.innerHTML = '<input id="extraNightShift" type="checkbox" style="width:auto"> Ночной выход (ориентир с 19:00)';
+  el('extraHours').closest('label').after(label);
+  const nightHint = document.createElement('small');
+  nightHint.id = 'extraNightHint';
+  label.after(nightHint);
+  const overtime = document.createElement('div');
+  overtime.style.marginTop='16px';
+  overtime.innerHTML = '<h3>Прогноз сверхурочных за оплату</h3><label>Часов (1–4)<input id="forecastOvertimeHours" type="number" min="1" max="4" step="1" value="1" inputmode="numeric"></label><label>Начало сверхурочных (по желанию)<input id="forecastOvertimeStart" type="time"></label><div id="forecastOvertimeButtons" class="quick-buttons"></div><div class="weekend-result"><span>Добавится на руки</span><strong id="forecastOvertimeResult"></strong></div>';
+  section.append(overtime);
+  for (let hours=1;hours<=4;hours++) {
+    const btn=document.createElement('button');
+    btn.type='button';btn.textContent=hours+' ч';
+    btn.onclick=()=>{el('forecastOvertimeHours').value=hours;renderForecast();};
+    el('forecastOvertimeButtons').append(btn);
+  }
+  function estimatedNights(hours) {
+    // Starting at 19:00, each 24-hour period includes 22:00–06:00.
+    return Math.floor(hours/24)*8+Math.max(0,Math.min(hours%24,11)-3);
+  }
+  function renderForecast() {
+    const month=ensureMonth(currentMonth);
+    const p = {...effectiveParams(month.params, month.entries || []), taxActual: 0, taxActualV35: 0};
+    const baseline = calculate(p).totalInHand;
+    function weekendImpact(hours) {
+      const night=el('extraNightShift').checked ? estimatedNights(hours) : 0;
+      return round2(calculate({...p,weekendHours:num(p.weekendHours)+hours,
+        nightHoursActual:num(p.nightHoursActual)+night}).totalInHand-baseline);
+    }
+    const hours=Math.max(0,num(el('extraHours').value));
+    el('extraResult').textContent='+'+money(weekendImpact(hours));
+    el('extra12').textContent=money(weekendImpact(12));
+    el('extraPerHour').textContent=money(round2(weekendImpact(12)/12));
+    el('extraNightHint').textContent=el('extraNightShift').checked
+      ? 'Ориентир: '+qty(estimatedNights(hours))+' ночных ч, начало в 19:00, окно 22:00–06:00 без вычета обеда. Итог по факту — в журнале.'
+      : '';
+    const requested=num(el('forecastOvertimeHours').value);
+    const valid=Number.isInteger(requested)&&requested>=1&&requested<=4;
+    el('forecastOvertimeHours').setCustomValidity(valid?'':'Укажи целое число от 1 до 4');
+    const start = clockMin(el('forecastOvertimeStart').value);
+    const night = valid && start !== null ? duration(nightIntervals([start, start + requested * 60])) : 0;
+    el('forecastOvertimeResult').textContent=valid
+      ? '+'+money(round2(calculate(p, {overtimeHours: num(p.overtimeHours) + requested,
+        nightHoursActual: num(p.nightHoursActual) + night}).totalInHand-baseline))
+      : 'Выбери 1–4 часа';
+  }
+  el('extraNightShift').onchange=renderForecast;
+  el('forecastOvertimeHours').oninput = el('forecastOvertimeStart').oninput = renderForecast;
+  const previousPrint = renderPrint;
+  renderPrint = function(...args) { previousPrint(...args); renderForecast(); };
+  renderForecast();
 
-  if(el('nightAutoToggle')){const p=ensureMonth(currentMonth).params;el('nightAutoToggle').value=p.nightAutoV45===true?'1':'0';}
-  syncNightHours(true);render();
+  writeParams(ensureMonth(currentMonth).params);
 })();
 
 (() => {
@@ -210,27 +480,20 @@
   function scheduled(month) { return month.shiftCalendar || {}; }
   function types(month,date) { return vacationDates(month)[date] ? [] : (scheduled(month)[date] || []).filter(k => Object.hasOwn(kinds,k)); }
   function totals(month) {
-    let hours = 0, nights = 0, reduction = 0;
+    let hours = 0;
+    const nightDates = [];
     for (const date of Object.keys(scheduled(month))) {
-      for (const k of types(month,date)) {
-        const [, , , credit, segments] = kinds[k];
-        hours += credit;
-        if (k !== "night") continue;
-        nights++;
-        const absent = new Set();
-        for (const e of month.entries || []) {
-          if (e.date !== date || e.type !== 'compUse' || !e.start || !e.end) continue;
-          const mins = v => Number(v.slice(0,2))*60 + Number(v.slice(3));
-          let a = mins(e.start), b = mins(e.end);
-          if (k === 'night' && a < 420) a += 1440;
-          if (b < a) b += 1440;
-          for (const [lo,hi] of segments) for (let t=Math.max(a,lo); t<Math.min(b,hi); t++) absent.add(t);
-        }
-        for (const t of absent) if (t >= 1320 && t < 1800) reduction += 1/60;
+      for (const kind of types(month,date)) {
+        hours += kinds[kind][3];
+        if (kind === 'night') nightDates.push(date);
       }
     }
-    return {hours:round2(hours), nights, reduction:round2(reduction)};
+    return {hours: round2(hours), nights: nightDates.length, nightDates};
   }
+  window.salaryShiftDetails = (month,date) => types(month,date).map(k=>{
+    const [,label,time,paid]=kinds[k];
+    return label+' · '+time+(k==='night'?' (+1 день)':'')+' · По графику '+qty(paid)+' ч'+(k==='night'?' · Ночные 7,5 ч':'');
+  });
   window.salaryShiftTotals = totals;
   const extraBank = 'overtimeComp';
   typeLabels[extraBank] = 'Сверхурочные — за отгул';
@@ -275,7 +538,7 @@
     <button type="button" id="scSaveStart">Сохранить вход · завершить позже</button><small id="scPendingHint">До указания ухода выход хранится отдельно и ожидает завершения.</small><output id="scCredit" aria-live="polite"></output><button class="primary" type="submit">Записать в журнал</button>
     <button type="button" id="scVacationQuick">Отпуск · отметить период</button><button type="button" id="scConfigure">Расставить смены</button><button type="button" id="scCancel">Отмена</button>
     </form>`;
-  panel.append(quick);
+  document.body.append(quick);
   const quickStyle=document.createElement('style');
   quickStyle.textContent=`#scQuick{max-height:90vh;overflow-y:auto}#scQuick button,#scUnfinished button,.sc-start-button{appearance:none;min-height:44px;padding:12px 16px;border:1px solid #508c99;border-radius:14px;background:#193e50;color:#e4fffc;font:inherit;font-weight:650;line-height:1.3;cursor:pointer;box-sizing:border-box}#scQuick button:active,#scUnfinished button:active,.sc-start-button:active{filter:brightness(1.2)}#scQuick #scConfigure{background:#223c60;border-color:#6288b6}#scQuick #scCancel{background:#1a2d40;border-color:#526a82;color:#d2dfed}#scQuick #scSaveStart,.sc-start-button{background:#3a3359;border-color:#9282bd;color:#f2eaff}#scQuick .sc-existing{display:grid;gap:10px;padding:14px;margin-bottom:10px;background:#0b1b2b;border:1px solid #3e5872;border-radius:14px}#scQuick .sc-record-actions{display:flex;gap:8px;flex-wrap:wrap}#scQuick button.sc-delete,#scUnfinished button:last-child{background:#482a3c;border-color:#a56780;color:#ffd6e1}#scQuick [hidden]{display:none!important}#scQuick label{min-width:0}#scQuick input{width:100%;box-sizing:border-box}`;
   document.head.append(quickStyle);
@@ -284,10 +547,93 @@
   const recordLabels={...categories,compUse:typeLabels.compUse||'Отгул — использован'};
   let pendingId = null;
   let extraEditId = null;
+  // Entries belong to the shift's start date. Morning times are next-day offsets.
+    const minute=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+    function leaveSpan(row){
+      if(![row.start,row.end].every(v=>/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)))return null;
+      const a=minute(row.start),b=minute(row.end);
+      if(a===b)return null;
+      const offset=a<420?1440:0;
+      return [a+offset,b+offset+(b<a?1440:0)];
+    }
+  function leaveDebit(month,row){
+    const interval=leaveSpan(row);
+    if(!interval)return null;
+    const [start,end]=interval;
+    for(const kind of types(month,row.date)){
+      const [,,,norm,work]=kinds[kind];
+      const first=work[0][0],last=work[work.length-1][1];
+      if(start<first||end>last)continue;
+      const minutes=work.reduce((total,[a,b])=>total+Math.max(0,Math.min(end,b)-Math.max(start,a)),0);
+      return {kind,minutes,hours:start===first&&end===last?norm:minutes/60,actual:(end-start)/60};
+    }
+    return null;
+  }
+  // The shift recorded on explicit save keeps archive reads independent of today's calendar.
+  const aggregateBeforeLeave=aggregate;
+  aggregate=function(entries){
+    const totals=aggregateBeforeLeave(entries);
+    const groups=new Map();
+    let legacy=0;
+    for(const entry of entries){
+      if(entry.type!=='compUse')continue;
+      const span=leaveSpan(entry),kind=entry.leaveShiftV1;
+      if(!Object.hasOwn(kinds,kind)||!span){legacy+=entryContribution(entry).compUsed;continue;}
+      const key=entry.date+'/'+kind;
+      if(!groups.has(key))groups.set(key,{kind,parts:[]});
+      groups.get(key).parts.push(span);
+    }
+    if(!groups.size)return totals;
+    let usedMinutes=0;
+    for(const {kind,parts} of groups.values()){
+      const [,,,norm,work]=kinds[kind];
+      parts.sort((a,b)=>a[0]-b[0]);
+      let covered=0;
+      for(const [a,b] of work){
+        let cursor=a;
+        for(const [start,end] of parts){
+          const right=Math.min(b,end);
+          covered+=Math.max(0,right-Math.max(cursor,start));
+          cursor=Math.max(cursor,right);
+        }
+      }
+      const scheduled=work.reduce((sum,[a,b])=>sum+b-a,0);
+      usedMinutes+=covered===scheduled?Math.round(norm*60):covered;
+    }
+    totals.compUsed=legacy+usedMinutes/60;
+    return totals;
+  };
+  window.salaryLeaveMinutes=leaveDebit;
+  function leaveProblem(month,e,id) {
+    if(e.type!=='compUse')return '';
+    const shifts=types(month,e.date);
+    if(!shifts.length)return 'Нет штатной смены. Сначала укажите смену в графике.';
+    const interval=leaveSpan(e);
+    const debit=leaveDebit(month,e);
+    if(!debit)return 'Укажите отгул целиком в пределах смены '+shifts.map(k=>kinds[k][2]).join(', ')+'. Время после полуночи относится к дате начала ночной смены.';
+    if(!debit.minutes)return 'В интервале только неоплачиваемый обед. Списание из банка — 0 ч.';
+    if((month.entries||[]).some(row=>{
+      if(row.type!=='compUse'||row.date!==e.date||row===e||(id&&row.id===id))return false;
+      const other=leaveSpan(row);
+      return other&&interval[0]<other[1]&&other[0]<interval[1];
+    }))return 'Этот интервал уже занят другим отгулом. Проверьте журнал.';
+    return '';
+  }
+  window.salaryLeaveProblem=(month,row,id)=>{
+    const issue=leaveProblem(month,row,id);
+    if(issue||row.type!=='compUse')return issue;
+    const debit=leaveDebit(month,row);
+    return Math.abs(Number(row.paidHours)-debit.hours)>1e-8?'Сохранённое списание отличается от рабочего времени по текущему графику. Ожидается '+qty(debit.hours)+' ч.':'';
+  };
   function isExtra(entry) { return Object.hasOwn(categories,entry.type); }
-  function saveExclusiveExtra(month, data, id) {
+  async function saveExclusiveExtra(month, data, id) {
     const previous=month.entries.find(e=>e.id===id);
     if(data.type==='compUse'){
+      const issue=leaveProblem(month,data,id);
+      if(issue){el('scCredit').textContent=issue;return false;}
+      const debit=leaveDebit(month,data);
+      data.actualHours=debit.actual;
+      data.paidHours=debit.hours;data.leaveShiftV1=debit.kind;
       const old=previous?.type==='compUse'?previous:null;
       month.entries=month.entries.filter(e=>e.id!==old?.id);
       month.entries.push({...old,...data,id:old?.id||Date.now().toString(36)+Math.random().toString(36).slice(2,7),createdAt:old?.createdAt||new Date().toISOString()});
@@ -296,23 +642,24 @@
     }
     if(previous?.type==='compUse')id=null;
     const others = month.entries.filter(e => e.date === data.date && isExtra(e) && e.id !== id);
-    if (others.length && !confirm('На эту дату уже есть дополнительный выход. Заменить его выбранным вариантом?')) return false;
+    if (others.length && !await window.stAsk('На эту дату уже есть дополнительный выход. Заменить его выбранным вариантом?')) return false;
     const old = month.entries.find(e => e.id === id);
     const entry = {...old,...data,id:old?.id || Date.now().toString(36)+Math.random().toString(36).slice(2,7),
       createdAt:old?.createdAt || new Date().toISOString()};
-    month.entries = month.entries.filter(e => e.id !== id && !(e.date === data.date && isExtra(e)));
-    month.entries.push(entry);
-    month.entries.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
-    month.pendingWork = pendingList(month).filter(p => p.date !== data.date);
-    saveApp();return true;
+    const entries = month.entries.filter(e => e.id !== id && !(e.date === data.date && isExtra(e)));
+    entries.push(entry);
+    entries.sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
+    return persistWork(month, {entries, pendingWork:pendingList(month).filter(p => p.date !== data.date)},
+      quick.open ? el('scCredit') : unfinished);
+
   }
   // The original journal button captured its handler at startup.
-  el('addEntryBtn').addEventListener('click', event => {
+  el('addEntryBtn').addEventListener('click', async event => {
     if (!Object.hasOwn(categories,el('entryType').value)) return;
     event.stopImmediatePropagation();
     const data = validateEntry();
     if (!data) return;
-    if (saveExclusiveExtra(ensureMonth(currentMonth),data,editingId)) {
+    if (await saveExclusiveExtra(ensureMonth(currentMonth),data,editingId)) {
       resetEntryForm();render();
     }
   },true);
@@ -322,19 +669,36 @@
   function showExistingWork(date) {
     existingWork.replaceChildren();
     const month=ensureMonth(workMonth);
-    for (const entry of month.entries.filter(e=>e.date===date&&Object.hasOwn(recordLabels,e.type))) {
+    for (const entry of month.entries.filter(e => e.date === date)) {
       const row=document.createElement('div');row.className='sc-existing';
       const text=document.createElement('span');
-      text.textContent=recordLabels[entry.type]+' · '+entry.start+'–'+entry.end+' · '+qty(entry.paidHours)+' ч ';
+      const label = recordLabels[entry.type] || typeLabels[entry.type] || entry.type;
+      text.textContent = label + (entry.start || entry.end ? ' · ' + (entry.start || '—') + '–' + (entry.end || '—') : '')
+        + (entry.type !== 'note' ? ' · ' + qty(entry.paidHours) + ' ч' : '');
+      if (entry.comment) text.textContent += ' · ' + entry.comment;
       const remove=document.createElement('button');
       remove.type='button';remove.textContent='Удалить';remove.className='sc-delete';
-      remove.onclick=()=>{
-        if(!confirm('Удалить '+recordLabels[entry.type]+' за '+date+'?'))return;
+      remove.onclick=async()=>{
+        if(!await window.stAsk('Удалить '+label+' за '+date+'?'))return;
         month.entries=month.entries.filter(e=>e.id!==entry.id);
         saveApp();quick.close();render();
       };
       const edit=document.createElement('button');edit.type='button';edit.textContent='Изменить';
-      edit.onclick=()=>{extraEditId=entry.id;if(!Array.from(el('scQuickType').options).some(o=>o.value===entry.type))el('scQuickType').add(new Option(recordLabels[entry.type],entry.type));el('scQuickType').value=entry.type;el('scFrom').value=entry.start;el('scTo').value=entry.end;previewWork();};
+      edit.onclick = () => {
+        if (window.salaryRedesign) {
+          quick.close();
+          editEntry(entry.id);
+          return;
+        }
+        extraEditId = entry.id;
+        if (!Array.from(el('scQuickType').options).some(o => o.value === entry.type)) {
+          el('scQuickType').add(new Option(label, entry.type));
+        }
+        el('scQuickType').value = entry.type;
+        el('scFrom').value = entry.start;
+        el('scTo').value = entry.end;
+        previewWork();
+      };
       const actions=document.createElement('div');actions.className='sc-record-actions';actions.append(edit,remove);
       row.append(text,actions);existingWork.append(row);
     }
@@ -344,8 +708,46 @@
   let workDate = '';
   const unfinished = document.createElement('div');
   unfinished.id = 'scUnfinished';
-  panel.insertBefore(unfinished, quick);
+  panel.append(unfinished);
   function pendingList(month) { return month.pendingWork || []; }
+  // Persist the replacement before changing the live month. The legacy Fact
+  // save routine swallows storage errors, so use the active store directly.
+  function persistWork(month, changes, feedback) {
+    const key = window.salaryActiveWorkKey();
+    const monthKey = workMonthKey(month);
+    try {
+      const raw = localStorage.getItem(key);
+      const database = raw ? JSON.parse(raw) : {...app, currentMonth};
+      const saved = database.months[monthKey];
+      if (saved && ['entries','pendingWork'].some(field =>
+        JSON.stringify(saved[field] || []) !== JSON.stringify(month[field] || []))) {
+        feedback.textContent = 'Журнал изменился в другой вкладке. Откройте сохранённую версию заново.';
+        return false;
+      }
+      database.months = {...database.months, [monthKey]:{...(saved || month), ...changes}};
+      localStorage.setItem(key, JSON.stringify(database));
+    } catch (error) {
+      feedback.textContent = 'Не удалось сохранить выход. Данные сохранены в прежнем состоянии. Повторите попытку.';
+      return false;
+    }
+    Object.assign(month, changes);
+    return true;
+  }
+  function workMonthKey(month) {
+    return Object.keys(app.months).find(key => app.months[key] === month);
+  }
+  window.salaryResumeWork = function(date, finish) {
+    const key = date.slice(0,7);
+    if (key !== currentMonth) {
+      el('monthPicker').value = key;
+      el('monthPicker').dispatchEvent(new Event('change', {bubbles:true}));
+    }
+    selected = date;
+    draw();
+    openWork(date);
+    el(finish ? 'scTo' : 'scFrom').focus();
+  };
+  window.salaryWorkLabel = type => categories[type] || type;
   function renderPending() {
     unfinished.replaceChildren();
     const month = ensureMonth(currentMonth);
@@ -355,24 +757,14 @@
       const resume = document.createElement('button');
       resume.type = 'button';
       resume.textContent = 'Завершить: '+item.date.split('-').reverse().join('.')+' · '+item.start+' · '+categories[item.type];
-      resume.onclick = () => {
-        selected = item.date;
-        draw();
-        openWork(item.date);
-        pendingId = item.id;
-        if (Array.from(el('scQuickType').options).some(option=>option.value===item.type)) el('scQuickType').value=item.type;
-        el('scFrom').value = item.start;
-        el('scTo').value = item.end || '';
-        el('scQuickTitle').textContent = 'Завершить выход '+item.date.split('-').reverse().join('.');
-        previewWork();
-      };
+      resume.onclick = () => window.salaryResumeWork(item.date, true);
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Удалить';
-      remove.onclick = () => {
-        if (!confirm('Удалить незавершённый выход?')) return;
-        month.pendingWork = pendingList(month).filter(p => p.id !== item.id);
-        saveApp();render();
+      remove.onclick = async () => {
+        if (!await window.stAsk('Удалить незавершённый выход?')) return;
+        const feedback = document.createElement('small');row.append(feedback);
+        if (persistWork(month, {pendingWork:pendingList(month).filter(p => p.id !== item.id)}, feedback)) render();
       };
       row.append(resume, remove);
       unfinished.append(row);
@@ -394,8 +786,10 @@
     }
     const item = {id:pendingId || Date.now().toString(36)+Math.random().toString(36).slice(2,7),
       date:workDate, type:el('scQuickType').value, start, end:'',createdAt:new Date().toISOString()};
-    month.pendingWork = [...pendingList(month).filter(p => p.date !== workDate),item];
-    saveApp();quick.close();render();
+    const pendingWork = [...pendingList(month).filter(p => p.date !== workDate),item];
+    if (!persistWork(month, {pendingWork}, el('scCredit'))) return false;
+    quick.close();render();
+    return true;
   }
   el('scSaveStart').onclick = savePendingStart;
   const journalStart = document.createElement('button');
@@ -410,19 +804,39 @@
     const start = el('entryStart').value;
     if (el('entryEnd').value.trim()) {alert('Окончание уже указано. Можно зафиксировать запись в журнале.');return;}
     selected = date;openWork(date);el('scQuickType').replaceChildren(new Option(categories[type],type));
-    el('scQuickType').value=type;el('scFrom').value=start;savePendingStart();
+    el('scQuickType').value=type;el('scFrom').value=start;
+    if (savePendingStart()) window.salaryRedesign?.closeEntry();
   };
   function quickHours() {
-    const actual = durationHours(el('scFrom').value, el('scTo').value);
-    const bank = el('scQuickType').value === 'compEarn';
-    return {actual, credit:bank ? num(el('compEarnPerShift').value)||11.2 : actual};
+    const start = normalizeClockValue(el('scFrom').value), end = normalizeClockValue(el('scTo').value);
+    const actual = durationHours(start, end);
+    const type = el('scQuickType').value;
+    if(type==='compUse'){
+      const debit=leaveDebit(ensureMonth(workMonth),{date:workDate,start,end});
+      return {actual:Math.round(actual*60)/60,credit:debit?.hours??0};
+    }
+    const exact = Math.round(actual * 60) / 60;
+    const old = ensureMonth(workMonth).entries.find(e => e.id === extraEditId);
+    if (type === 'weekend' || type === 'overtime') {
+      const unchanged = old?.type === type && old.start === start && old.end === end;
+      return {actual: exact, credit: unchanged ? old.paidHours : exact};
+    }
+    return {actual, credit: type === 'compEarn' ? num(el('compEarnPerShift').value) || 11.2 : actual};
   }
   function previewWork() {
+    if([el('scFrom'),el('scTo')].some(input=>input===document.activeElement&&/^\d{1,3}$/.test(input.value))){
+      el('scCredit').textContent='Завершите ввод времени';return;
+    }
     const {actual,credit} = quickHours();
     const used=el('scQuickType').value==='compUse';
     el('scSaveStart').hidden=used;el('scPendingHint').hidden=used;
     const bank = ['compEarn', extraBank].includes(el('scQuickType').value);
     el('scCredit').textContent = actual ? 'Факт: '+qty(actual)+' ч · '+(used?'Списать из банка: ':bank?'В банк: ':'К оплате: ')+qty(credit)+' ч' : 'Укажи время начала и окончания.';
+    if(actual)el('scCredit').textContent+=' · '+normalizeClockValue(el('scFrom').value)+'–'+normalizeClockValue(el('scTo').value)+(normalizeClockValue(el('scTo').value)<normalizeClockValue(el('scFrom').value)?' (+1 день)':'');
+    if(used&&actual){
+      const issue=leaveProblem(ensureMonth(workMonth),{type:'compUse',date:workDate,start:normalizeClockValue(el('scFrom').value),end:normalizeClockValue(el('scTo').value)},extraEditId);
+      if(issue)el('scCredit').textContent=issue;
+    }
   }
   function openWork(date) {
     pendingId = null;
@@ -437,8 +851,18 @@
     for (const key of allowed) options.add(new Option(recordLabels[key],key));
     el('scFrom').value = assigned.length ? kinds[assigned[assigned.length-1]][2].split('–')[1] : '';
     el('scTo').value = '';
+    const pending = pendingList(ensureMonth(workMonth)).find(item => item.date === date);
     const existing=ensureMonth(workMonth).entries.find(e=>e.date===date&&isExtra(e));
-    if(existing){
+    if (pending) {
+      pendingId = pending.id;
+      options.querySelector('option[value="compUse"]')?.remove();
+      if (!Array.from(options.options).some(option => option.value === pending.type))
+        options.add(new Option(recordLabels[pending.type] || pending.type, pending.type));
+      options.value = pending.type;
+      el('scFrom').value = pending.start;
+      el('scTo').value = pending.end || '';
+      el('scQuickTitle').textContent = 'Выход за '+date.split('-').reverse().join('.');
+    } else if(existing){
       extraEditId=existing.id;
       el('scQuickType').value=allowed.includes(existing.type)?existing.type:allowed[0];
       el('scFrom').value=existing.start||'';
@@ -446,6 +870,19 @@
     }else if(assigned.length)el('scQuickType').value='overtime';
     el('scVacationQuick').textContent=vacationDates(ensureMonth(workMonth))[date]?'Отпуск · изменить или убрать':'Отпуск · отметить период';
     showExistingWork(date);
+    el('scQuickFullEntry')?.remove();
+    if (window.salaryRedesign) {
+      const single = document.createElement('button');
+      single.type = 'button';
+      single.id = 'scQuickFullEntry';
+      single.textContent = 'Все виды записей';
+      single.onclick = () => {
+        const type = el('scQuickType').value;
+        quick.close();
+        window.salaryRedesign.openEntry(date, type);
+      };
+      el('scConfigure').before(single);
+    }
     previewWork();if(!quick.open)quick.showModal();
   }
   for (const id of ['scFrom','scTo']) {
@@ -465,7 +902,7 @@
   el('scCancel').onclick = ()=>quick.close();
   el('scConfigure').onclick = ()=>{quick.close();editShift(workDate);};
   el('scVacationQuick').onclick=()=>{quick.close();openVacation(workDate);};
-  quick.querySelector('form').onsubmit = event=>{
+  quick.querySelector('form').onsubmit = async event=>{
     event.preventDefault();
     const clocks = ['scFrom','scTo'].map(id => normalizeClockValue(el(id).value));
     if (!clocks.every(value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value))) {
@@ -480,7 +917,7 @@
     if (pendingId && !pendingList(work).some(p => p.id === pendingId)) return;
     const data={date:workDate,type:el('scQuickType').value,start:el('scFrom').value,end:el('scTo').value,
       actualHours:actual,paidHours:credit,comment:work.entries.find(e=>e.id===extraEditId)?.comment||''};
-    if(saveExclusiveExtra(work,data,extraEditId)){
+    if(await saveExclusiveExtra(work,data,extraEditId)){
       quick.close();render();
     }
   };
@@ -493,13 +930,17 @@
     el('scEditDate').textContent='Смена на '+date.split('-').reverse().join('.');
     const month=ensureMonth(currentMonth), box=el('scEditChoices');
     box.replaceChildren();
-    for(const key of [...Object.keys(kinds),'off']){
+    for(const key of [...Object.keys(kinds),'rest','off']){
       const b=document.createElement('button');
-      b.type='button';b.textContent=key==='off'?'Убрать смену':kinds[key][1]+' · '+qty(kinds[key][3])+' ч';
-      b.setAttribute('aria-pressed',String(types(month,date).includes(key)));
+      b.type='button';b.textContent=key==='rest'?'Выходной':key==='off'?'Не заполнено':kinds[key][1]+' · '+qty(kinds[key][3])+' ч';
+      b.setAttribute('aria-pressed',String(key==='rest'?!!month.scheduledDaysOff?.[date]:key==='off'?!month.scheduledDaysOff?.[date]&&!types(month,date).length:types(month,date).includes(key)));
       b.onclick=()=>{
         month.shiftCalendar ||= {};
-        if(key==='off')delete month.shiftCalendar[date];else month.shiftCalendar[date]=[key];
+        if(month.scheduledDaysOff) delete month.scheduledDaysOff[date];
+        if(key==='rest'||key==='off'){
+          delete month.shiftCalendar[date];
+          if(key==='rest') (month.scheduledDaysOff ||= {})[date]=true;
+        }else month.shiftCalendar[date]=[key];
         shiftEditor.close();render();
       };
       box.append(b);
@@ -511,15 +952,22 @@
     if(pattern==='22')return offset%4<2?'day':null;
     const phase=offset%8;return phase<2?'day':phase<4?'night':null;
   }
-  el('scApply').onclick=()=>{
+  el('scApply').onclick=async()=>{
     const month=ensureMonth(currentMonth),schedule={...scheduled(month)};
     const [year,m,first]=selected.split('-').map(Number);
     const last=new Date(year,m,0).getDate();
-    if(Object.keys(schedule).some(date=>date>=selected)&&!confirm('Заменить расставленные смены с '+selected+' до конца месяца?'))return;
+    if(Object.keys(schedule).some(date=>date>=selected)&&!await window.stAsk('Заменить расставленные смены с '+selected+' до конца месяца?'))return;
     for(let day=first;day<=last;day++){
       const date=currentMonth+'-'+String(day).padStart(2,'0');
       const kind=cycleShift(el('scCycle').value,day-first,new Date(year,m-1,day).getDay());
-      if(kind)schedule[date]=[kind];else delete schedule[date];
+      month.scheduledDaysOff ||= {};
+      if(kind){
+        schedule[date]=[kind];
+        delete month.scheduledDaysOff[date];
+      } else {
+        delete schedule[date];
+        month.scheduledDaysOff[date]=true;
+      }
     }
     month.shiftCalendar=schedule;shiftEditor.close();render();
   };
@@ -586,7 +1034,7 @@
   function draw() {
     const month = ensureMonth(currentMonth);
     if (!selected.startsWith(currentMonth+'-')) selected = currentMonth+'-01';
-    const stamp = JSON.stringify([currentMonth,selected,scheduled(month),vacationDates(month),month.useShiftCalendar,(month.entries||[]).map(e=>[e.date,e.type,e.paidHours])]);
+    const stamp = JSON.stringify([currentMonth,selected,month.pendingWork,scheduled(month),month.scheduledDaysOff,vacationDates(month),month.useShiftCalendar,(month.entries||[]).map(e=>[e.date,e.type,e.start,e.end,e.actualHours,e.paidHours])]);
     if (stamp === snapshot && drawnMonth === month) return;
     drawnMonth = month;
     snapshot = stamp;
@@ -601,6 +1049,7 @@
       const leave=(month.entries||[]).some(e=>e.type==='compUse'&&e.date===date);
       const shifts = types(month,date);
       const vacation=!!vacationDates(month)[date];
+      btn.dataset.date = date;
       btn.className = 'sc-cell' + (shifts.length ? ' sc-work' : '') + (vacation ? ' sc-vacation' : '');
       btn.setAttribute('aria-pressed',String(date===selected));
       const lines = [['sc-number', String(i)]];
@@ -623,10 +1072,12 @@
         line.textContent = label;
         btn.append(line);
       }
+      window.salaryRedesign?.calendarCell(btn, month, date);
       bindDay(btn,date);
       grid.append(btn);
     }
     el('scDate').textContent='Смены на '+selected.split('-').reverse().join('.');
+    window.salaryRedesign?.selectedDay(month,selected);
     el('scTypes').replaceChildren();
     for(const [key,[,name,time,h]] of Object.entries(kinds)){
       const btn=document.createElement('button'), active=types(month,selected).includes(key);
@@ -636,10 +1087,24 @@
         month.shiftCalendar ||= {};
         const next=types(month,selected).filter(k=>k!==key && (key==='night'||k==='night'||active));
         if(!active)next.push(key);
+        if(month.scheduledDaysOff) delete month.scheduledDaysOff[selected];
         if(next.length)month.shiftCalendar[selected]=next;else delete month.shiftCalendar[selected];
         render();
       };
       el('scTypes').append(btn);
+    }
+    for(const off of [true,false]){
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=off?'Выходной':'Не заполнено';
+      button.setAttribute('aria-pressed',String(!types(month,selected).length && !!month.scheduledDaysOff?.[selected]===off));
+      button.onclick=()=>{
+        if(month.shiftCalendar) delete month.shiftCalendar[selected];
+        if(off) (month.scheduledDaysOff ||= {})[selected]=true;
+        else if(month.scheduledDaysOff) delete month.scheduledDaysOff[selected];
+        render();
+      };
+      el('scTypes').append(button);
     }
     const vacationCount=Object.keys(vacationDates(month)).filter(date=>date.startsWith(currentMonth+'-')&&vacationDates(month)[date]).length;
     el('scVacationHelp').textContent=vacationCount?'Отпуск в этом месяце: '+vacationCount+' дн. · смены в отпуске исключены из расчёта по графику.':'';
@@ -648,17 +1113,21 @@
       ? 'Часы для зарплаты берутся из отмеченных смен. Отгул списывается из банка. Тарифные часы сохраняются. В ночную смену уменьшается доплата за пропущенные ночные часы.'
       : 'Часы для зарплаты задаются вручную. Включи после заполнения графика, чтобы подставить часы и число ночных смен.';
   }
-  el('scUse').onchange=()=>{ensureMonth(currentMonth).useShiftCalendar=el('scUse').checked;render();};
-  const originalRender=render;
-  render=function(){
-    const month=ensureMonth(currentMonth);
-    if(month.useShiftCalendar){
-      const total=totals(month);
-      el('baseHours').value=total.hours;
-      el('nightShifts').value=total.nights;
+  el('scUse').onchange = () => {
+    const month = ensureMonth(currentMonth);
+    month.useShiftCalendar = el('scUse').checked;
+    if (!month.useShiftCalendar) {
+      for (const id of ['baseHours', 'nightShifts']) {
+        el(id).value = String(month.params[id] ?? defaults[id]).replace('.', ',');
+      }
     }
-    el('baseHours').readOnly=el('nightShifts').readOnly=!!month.useShiftCalendar;
-    originalRender();draw();renderPending();
+    render();
+  };
+  const originalRender = render;
+  render = function() {
+    originalRender();
+    draw();
+    renderPending();
   };
   const entryLabel=el('entryDate').closest('label')?.querySelector('.label span');
   if(entryLabel)entryLabel.textContent='Дата начала смены';
@@ -675,73 +1144,65 @@
     const day=new Date(picked+'T12:00:00Z');
     day.setUTCDate(day.getUTCDate()-1);
     const shift=day.toISOString().slice(0,10);
-    if(!types(app.months[shift.slice(0,7)]||{},shift).includes('night'))return validateBeforeCalendar();
+    if(!types(app.months[shift.slice(0,7)]||{},shift).includes('night')){
+      el('durationNote').textContent='На предыдущую дату не назначена ночная смена. Проверьте фактическую дату отгула.';
+      return null;
+    }
     if(shift.slice(0,7)!==currentMonth){alert('Эта ночь относится к '+monthTitle(shift.slice(0,7))+'. Открой этот месяц и выбери смену '+shift+'.');return null;}
     input.value=shift;
     try{return validateBeforeCalendar();}finally{input.value=picked;}
   };
+  function formLeave(){
+    let date=el('entryDate').value;
+    const start=normalizeClockValue(el('entryStart').value),end=normalizeClockValue(el('entryEnd').value);
+    if(!date)return {};
+    if(dateMode.value==='actual'&&start&&start<'07:00'){
+      const previous=new Date(date+'T12:00:00Z');
+      previous.setUTCDate(previous.getUTCDate()-1);
+      date=previous.toISOString().slice(0,10);
+    }
+    const month=app.months[date.slice(0,7)]||{};
+    const row={date,start,end,type:'compUse'};
+    return {debit:leaveDebit(month,row),issue:leaveProblem(month,row,editingId)};
+  }
+  window.salaryFormLeave=formLeave;
+  const beforeLeaveMode=updateEntryMode;
+  updateEntryMode=function(force){
+    beforeLeaveMode(force);
+    if(el('entryType').value!=='compUse')return;
+    const {debit,issue}=formLeave();
+    el('entryPaidHours').readOnly=true;
+    el('entryPaidHours').value=debit?.hours??0;
+    el('entryHoursHint').textContent='Рабочее время без обеда';
+    el('durationNote').textContent=issue||('Рабочее время: '+debit.minutes+' мин · списание '+qty(debit.hours)+' ч');
+  };
+  const validateDated=validateEntry;
+  validateEntry=function(){
+    if(el('entryType').value==='compUse'){
+      const {debit,issue}=formLeave();
+      if(issue){el('durationNote').textContent=issue;return null;}
+      el('entryPaidHours').value=debit.hours;
+    }
+    const row=validateDated();
+    if(!row)return row;
+    const issue=leaveProblem(app.months[currentMonth],row,editingId);
+    if(!issue){
+      if(row.type==='compUse'){
+        const debit=leaveDebit(app.months[currentMonth],row);
+        row.actualHours=debit.actual;row.paidHours=debit.hours;row.leaveShiftV1=debit.kind;
+      }
+      return row;
+    }
+    el('durationNote').textContent=issue;
+    el('durationNote').setAttribute('role','alert');
+    if(el('stEntryPreview'))el('stEntryPreview').textContent='';
+    return null;
+  };
   grid.addEventListener('click',()=>{dateMode.value='shift';});
   const editBeforeCalendar=editEntry;
   editEntry=function(id){dateMode.value='shift';editBeforeCalendar(id);};
-  // Capture before the legacy input helper overwrites manually entered hours.
-  el('nightShifts').addEventListener('input',event=>{
-    if(el('nightAutoToggle').value==='0'){event.stopImmediatePropagation();render();}
-  },true);
   draw();
   render();
-})();
-
-(() => {
-  const section = el('extraHours')?.closest('.weekend');
-  if (!section) return;
-  const label = document.createElement('label');
-  label.innerHTML = '<input id="extraNightShift" type="checkbox" style="width:auto"> Ночной выход (ориентир с 19:00)';
-  el('extraHours').closest('label').after(label);
-  const nightHint = document.createElement('small');
-  nightHint.id = 'extraNightHint';
-  label.after(nightHint);
-  const overtime = document.createElement('div');
-  overtime.style.marginTop='16px';
-  overtime.innerHTML = '<h3>Прогноз сверхурочных за оплату</h3><label>Часов (1–4)<input id="forecastOvertimeHours" type="number" min="1" max="4" step="1" value="1" inputmode="numeric"></label><div id="forecastOvertimeButtons" class="quick-buttons"></div><div class="weekend-result"><span>Добавится на руки</span><strong id="forecastOvertimeResult"></strong></div>';
-  section.append(overtime);
-  for (let hours=1;hours<=4;hours++) {
-    const btn=document.createElement('button');
-    btn.type='button';btn.textContent=hours+' ч';
-    btn.onclick=()=>{el('forecastOvertimeHours').value=hours;renderForecast();};
-    el('forecastOvertimeButtons').append(btn);
-  }
-  function estimatedNights(hours) {
-    // Starting at 19:00, each 24-hour period includes 22:00–06:00.
-    return round2(Math.floor(hours/24)*8+Math.max(0,Math.min(hours%24,11)-3));
-  }
-  function renderForecast() {
-    const month=ensureMonth(currentMonth);
-    const p=effectiveParams(month.params,month.entries||[]);
-    const baseline=calculate(p).totalInHand;
-    function weekendImpact(hours) {
-      const night=el('extraNightShift').checked ? estimatedNights(hours) : 0;
-      return round2(calculate({...p,weekendHours:num(p.weekendHours)+hours,
-        nightHoursActual:num(p.nightHoursActual)+night}).totalInHand-baseline);
-    }
-    const hours=Math.max(0,num(el('extraHours').value));
-    el('extraResult').textContent='+'+money(weekendImpact(hours));
-    el('extra12').textContent=money(weekendImpact(12));
-    el('extraPerHour').textContent=money(round2(weekendImpact(12)/12));
-    el('extraNightHint').textContent=el('extraNightShift').checked
-      ? 'Ориентир: '+qty(estimatedNights(hours))+' ночных ч, начало в 19:00, окно 22:00–06:00 без вычета обеда. Итог по факту — в журнале.'
-      : '';
-    const requested=num(el('forecastOvertimeHours').value);
-    const valid=Number.isInteger(requested)&&requested>=1&&requested<=4;
-    el('forecastOvertimeHours').setCustomValidity(valid?'':'Укажи целое число от 1 до 4');
-    el('forecastOvertimeResult').textContent=valid
-      ? '+'+money(round2(calculate({...p,overtimeHours:num(p.overtimeHours)+requested}).totalInHand-baseline))
-      : 'Выбери 1–4 часа';
-  }
-  el('extraNightShift').onchange=renderForecast;
-  el('forecastOvertimeHours').oninput=renderForecast;
-  const previousRender=render;
-  render=function(){previousRender();renderForecast();};
-  renderForecast();
 })();
 
 (() => {
@@ -780,37 +1241,42 @@
     el('salaryModeHint').textContent=mode==='actual'
       ? 'Факт · выполненные выходы и текущая ожидаемая зарплата.'
       : 'План · график из факта с твоими плановыми изменениями.';
-    if(el('monthArchiveCard')) {
-      const heading=el('monthArchiveCard').querySelector('h2');
-      if(heading)heading.textContent='Архив месяцев · '+(mode==='actual'?'Факт':'План');
-    }
   }
+  window.salaryActiveWorkKey = () => mode === 'plan' ? PLAN_KEY : APP_KEY;
   saveApp=function(){
     app.currentMonth=currentMonth;
     if(mode==='actual')actualSave();
     else localStorage.setItem(PLAN_KEY,JSON.stringify(app));
   };
-  function switchBase(next) {
-    if(next===mode)return;
+  function switchBase(next, selectedMonth = currentMonth, syncPlan = true) {
+    if(next===mode)return true;
     saveCurrentParams();
-    const selectedMonth=currentMonth;
     let target;
     try {
       target=readStored(next==='plan'?PLAN_KEY:APP_KEY);
-      if(!target && next==='plan')target=JSON.parse(JSON.stringify(app));
+      if(!target && next==='plan'){target=JSON.parse(JSON.stringify(app));for(const month of Object.values(target.months))delete month.pendingWork;}
       if(!target || typeof target.months!=='object' || !target.months || !target.presets)throw Error();
       // Persist the initial clone before switching so failed storage cannot overwrite fact.
-      if(next==='plan') {
+      if(next==='plan' && syncPlan) {
         for(const [key,fact] of Object.entries(app.months)) {
-          if(!target.months[key])target.months[key]=JSON.parse(JSON.stringify(fact));
+          if(!target.months[key]){target.months[key]=JSON.parse(JSON.stringify(fact));delete target.months[key].pendingWork;}
           const plan=target.months[key];
           const source=fact.shiftCalendar || {};
           const previous=plan.factScheduleSnapshot || {};
           const schedule=plan.shiftCalendar || {};
-          for(const date of new Set([...Object.keys(source),...Object.keys(previous)])) {
+          const daysOff=fact.scheduledDaysOff || {};
+          const priorOff=plan.factDaysOffSnapshot || {};
+          const localOff=plan.scheduledDaysOff || {};
+          for(const date of new Set([...Object.keys(source),...Object.keys(previous),...Object.keys(daysOff),...Object.keys(priorOff)])) {
+            if(!!localOff[date]!==!!priorOff[date]) continue;
             if(JSON.stringify(schedule[date])!==JSON.stringify(previous[date]))continue;
+            if(daysOff[date]) localOff[date]=true; else delete localOff[date];
             if(source[date])schedule[date]=source[date].slice();
             else delete schedule[date];
+          }
+          if(fact.scheduledDaysOff || plan.factDaysOffSnapshot){
+            plan.scheduledDaysOff=localOff;
+            plan.factDaysOffSnapshot={...daysOff};
           }
           plan.shiftCalendar=schedule;
           plan.factScheduleSnapshot=JSON.parse(JSON.stringify(source));
@@ -825,20 +1291,25 @@
         }
         localStorage.setItem(PLAN_KEY,JSON.stringify(target));
       }
-    }catch(error){alert('Не удалось открыть базу. Текущие данные сохранены.');return;}
+    }catch(error){alert('Не удалось открыть базу. Текущие данные сохранены.');return false;}
     app=target;mode=next;
-    currentMonth=selectedMonth||browserMonth();
+    currentMonth=(!syncPlan && target.currentMonth) || selectedMonth || browserMonth();
     const month=ensureMonth(currentMonth);
     el('monthPicker').value=currentMonth;
     writeParams(month.params);resetEntryForm();
     localStorage.setItem(MODE_KEY,mode);
     paintMode();render();
     document.dispatchEvent(new Event('change'));
+    return true;
   }
+  window.salarySwitchBase = switchBase;
+  window.salaryPaintMode = paintMode;
   el('salaryActual').onclick=()=>switchBase('actual');
   el('salaryPlan').onclick=()=>switchBase('plan');
   paintMode();
-  if(localStorage.getItem(MODE_KEY)==='plan')switchBase('plan');
+  if(localStorage.getItem(MODE_KEY)==='plan') {
+    if (!switchBase('plan', currentMonth, false)) localStorage.setItem(MODE_KEY, 'actual');
+  }
 })();
 
 (() => {
@@ -950,33 +1421,6 @@
 })();
 
 (() => {
-  // Calendar mode owns night hours, including comp leave, independently of the manual toggle.
-  const beforeEffective = effectiveParams;
-  effectiveParams = function(params, entries) {
-    const p = beforeEffective(params, entries);
-    const month = app.months?.[currentMonth];
-    if (month?.useShiftCalendar && window.salaryShiftTotals) {
-      const rows = entries || [];
-      const total = window.salaryShiftTotals({...month, entries: rows});
-      const clock = value => Number(value.slice(0,2))*60+Number(value.slice(3));
-      let weekend = 0;
-      for (const e of rows) {
-        if (e.type !== 'weekend' || !e.start || !e.end) continue;
-        const a=clock(e.start); let b=clock(e.end);
-        if(b<a)b+=1440;
-        let mins=0;
-        for(const [lo,hi] of [[0,360],[1320,1800]])mins+=Math.max(0,Math.min(b,hi)-Math.max(a,lo));
-        weekend+=Math.min(480,mins)/60;
-      }
-      p.nightShifts = total.nights;
-      p.nightHoursActual = round2(Math.max(0,total.nights*7.5-total.reduction)+weekend);
-    }
-    return p;
-  };
-  render();
-})();
-
-(() => {
   const forecasts = el('extraHours')?.closest('.weekend');
   if (!forecasts || el('regularShiftForecast')) return;
 
@@ -1045,3 +1489,16 @@
   };
   renderRegularShiftForecast(app.months[currentMonth].params);
 })();
+
+window.salaryArchive?.install();
+
+    window.salaryModules.night_patch = 'ready';
+  } catch (error) {
+    window.salaryModules.failed = 'night_patch';
+    const retry = document.createElement('button');
+    retry.textContent = 'Ошибка загрузки. Открыть заново';
+    retry.onclick = () => location.reload();
+    document.body.replaceChildren(retry);
+    throw error;
+  }
+}

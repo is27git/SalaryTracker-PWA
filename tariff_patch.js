@@ -1,7 +1,11 @@
+// One installation per document, including all independent legacy closures.
+window.salaryModules ??= Object.create(null);
+if (!window.salaryModules.tariff_patch && !window.salaryModules.failed) {
+  window.salaryModules.tariff_patch = 'loading';
+  try {
 (() => {
   try {
     if (typeof app === 'undefined') return;
-    const near = (a,b) => Math.abs(Number(a || 0)-b) < 0.001;
     if (typeof ensurePresets === 'function') ensurePresets();
 
     app.presets = app.presets || {};
@@ -9,25 +13,13 @@
     app.presets.servicePcts = app.presets.servicePcts || {};
 
     if (typeof defaults !== 'undefined') defaults.hourlyRate = 111.68;
-    if (app.presets.gradeRates['4'] === undefined || near(app.presets.gradeRates['4'],116)) app.presets.gradeRates['4'] = 111.68;
-    const g5 = Number(app.presets.gradeRates['5'] || 0);
-    if (!g5 || near(g5,116) || near(g5,126) || near(g5,133.7)) app.presets.gradeRates['5'] = 123.71;
-    if (app.presets.gradeRates['6'] === undefined || near(app.presets.gradeRates['6'],133.7)) app.presets.gradeRates['6'] = 133.7;
-
-    Object.keys(app.presets.servicePcts).forEach(k => {
-      const v = Number(app.presets.servicePcts[k] || 0);
-      if (v > 0 && v <= 1) app.presets.servicePcts[k] = Math.round(v * 10000) / 100;
-    });
-    app.presets.servicePcts['4'] = 40;
-
-    Object.values(app.months || {}).forEach(m => {
-      const p = m && m.params;
-      if (!p) return;
-      if (String(p.grade || '4') === '4' && near(p.hourlyRate,116)) p.hourlyRate = 111.68;
-      if (String(p.grade) === '5' && near(p.hourlyRate,133.7)) { p.grade = '6'; p.hourlyRate = 133.7; }
-      const pct = Number(p.btkPct || 0);
-      if (pct > 0 && pct <= 1) p.btkPct = Math.round(pct * 10000) / 100;
-    });
+    // Release presets are defaults. Rates and percentages entered for a month
+    // or remembered by the user must survive restart and archive restoration.
+    const rates = app.presets.gradeRates;
+    rates['4'] ??= 111.68;
+    rates['5'] ??= 123.71;
+    rates['6'] ??= 133.7;
+    app.presets.servicePcts['4'] ??= 40;
 
     if (typeof renderPrint === 'function' && !window.__salaryPrintPwaV44) {
       window.__salaryPrintPwaV44 = true;
@@ -65,3 +57,14 @@
     console.error('PWA v4.4 migration', e);
   }
 })();
+
+    window.salaryModules.tariff_patch = 'ready';
+  } catch (error) {
+    window.salaryModules.failed = 'tariff_patch';
+    const retry = document.createElement('button');
+    retry.textContent = 'Ошибка загрузки. Открыть заново';
+    retry.onclick = () => location.reload();
+    document.body.replaceChildren(retry);
+    throw error;
+  }
+}
